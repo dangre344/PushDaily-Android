@@ -13,8 +13,11 @@ import { exercisePhoto } from "../../../components/workout/exercisePhotos";
 import { preloadExerciseVideo } from "../../../components/workout/ExerciseVideoPlayer";
 import { colors } from "../../../constants/colors";
 import { scaling } from "../../../constants/useScaling";
+import { getWorkoutSettings } from "../../../constants/workoutSettings";
 
-const REST_SECONDS = 30;
+
+// Default rest comes from Workout Settings (30 s unless changed).
+const restSeconds = () => getWorkoutSettings().restSeconds || 30;
 const MAX_REST_SECONDS = 600;
 const ADD_OPTIONS = [20, 30, 45];
 
@@ -35,9 +38,9 @@ export default function NextWorkoutInfo({ workouts, index, setLoadingPage }) {
   const upNext = workouts.workoutList[index];
 
   const [showSteps, setShowSteps] = useState(false);
-  const [timeLeft, setTimeLeft] = useState(REST_SECONDS);
+  const [timeLeft, setTimeLeft] = useState(restSeconds);
   // The ring empties over the whole rest, including any time the user added.
-  const [totalTime, setTotalTime] = useState(REST_SECONDS);
+  const [totalTime, setTotalTime] = useState(restSeconds);
   const [addedLabel, setAddedLabel] = useState("");
   const timerRef = useRef(null);
   const finishedRef = useRef(false);

@@ -1,0 +1,780 @@
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { Image } from "expo-image";
+import { LinearGradient } from "expo-linear-gradient";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Alert, AppState, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { colors, isDark } from "../../constants/colors";
+import { successHaptic, tapHaptic } from "../../constants/haptics";
+import { trackEvent } from "../../constants/mixpanel";
+import { getProSessions } from "../../constants/proSessions";
+import {
+  getDayPlan,
+  getProgram,
+  groupedMoves,
+  markStarted,
+  PROGRAM_LEVEL,
+  programState,
+  repeatToday,
+  restartProgram,
+  setHasBar,
+  stopProgram,
+} from "../../constants/programs";
+import { scaling } from "../../constants/useScaling";
+
+const ms = (n) => scaling().moderateScale(n);
+const GREEN = "#10B981";
+const fmtDate = (key) => {
+  const [y, m, d] = String(key).split("-").map(Number);
+  return new Date(y, (m || 1) - 1, d || 1).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+};
+const inDaysText = (n) => (n <= 1 ? "tomorrow" : `in ${n} days`);
+
+/**
+ * A beginner plan (First Push-Up / First Pull-Up): today's workout or rest
+ * day up top, the whole plan as a week-by-week calendar below. Start plays
+ * the day in the normal workout player; finishing it moves the plan on
+ * (constants/programs.js).
+ */
+export default function ProgramScreen() {
+  const router = useRouter();
+  const { key } = useLocalSearchParams();
+  const prog = getProgram(String(key || ""));
+  const [tick, setTick] = useState(0);
+  const refresh = useCallback(() => setTick((t) => t + 1), []);
+  const [preview, setPreview] = useState(null); // a day from the calendar
+  const [exercise, setExercise] = useState(null); // a move's how-to
+
+  // Fresh state on every visit (back from a workout) and when the app returns
+  // to the foreground (a new day may have started).
+  useFocusEffect(
+    useCallback(() => {
+      refresh();
+    }, [refresh]),
+  );
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (s) => s === "active" && refresh());
+    return () => sub.remove();
+  }, [refresh]);
+
+  // `tick` re-reads the saved progress (on focus, on app resume, after edits).
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const state = useMemo(() => (prog ? programState(prog.key) : null), [prog, tick]);
+
+  useEffect(() => {
+    if (!prog || !state) return;
+    trackEvent("Beginner Plan Viewed", { plan: prog.key, status: state.status, day: state.dayNumber });
+    // Once per visit is enough.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prog?.key]);
+
+  if (!prog || !state) {
+    return (
+      <SafeAreaView style={[styles.screen, styles.center]}>
+        <Text style={styles.cardTitle}>Plan not found</Text>
+        <Pressable style={[styles.startBtn, { marginTop: 16, paddingHorizontal: 24 }]} onPress={() => router.back()}>
+          <Text style={styles.startText}>Go back</Text>
+        </Pressable>
+      </SafeAreaView>
+    );
+  }
+
+  const total = prog.days.length;
+  const go = (d, via) => {
+    const plan = getDayPlan(prog.key, d.day);
+    if (!plan) return;
+    tapHaptic();
+    markStarted(prog.key);
+    trackEvent("Beginner Plan Day Started", { plan: prog.key, day: d.day, via, status: state.status });
+    setPreview(null);
+    router.push({
+      pathname: "/workouts/workoutdetail",
+      params: { id: String(plan.workoutId), name: plan.bodyPart, level: PROGRAM_LEVEL },
+    });
+  };
+  const startDay = (d, via) => {
+    // From day 4 the pull-up plan needs a bar: ask once.
+    if (d.needs === "bar" && !state.hasBar) {
+      Alert.alert("You'll need a pull-up bar", "From today the workouts use a bar. A doorway bar is fine.", [
+        { text: "Not yet", style: "cancel" },
+        {
+          text: "I have one",
+          onPress: () => {
+            setHasBar(prog.key);
+            go(d, via);
+          },
+        },
+      ]);
+      return;
+    }
+    go(d, via);
+  };
+
+  const openMenu = () => {
+    tapHaptic();
+    Alert.alert(prog.title, "What would you like to do?", [
+      {
+        text: "Restart from Day 1",
+        onPress: () =>
+          Alert.alert("Restart the plan?", "Your progress goes back to Day 1.", [
+            { text: "Cancel", style: "cancel" },
+            {
+              text: "Restart",
+              style: "destructive",
+              onPress: () => {
+                restartProgram(prog.key);
+                trackEvent("Beginner Plan Restarted", { plan: prog.key, from: state.dayNumber });
+                refresh();
+              },
+            },
+          ]),
+      },
+      {
+        text: "Stop this plan",
+        style: "destructive",
+        onPress: () =>
+          Alert.alert("Stop the plan?", "Your progress is cleared and it leaves your Workouts tab.", [
+            { text: "Cancel", style: "cancel" },
+            {
+              text: "Stop",
+              style: "destructive",
+              onPress: () => {
+                stopProgram(prog.key);
+                trackEvent("Beginner Plan Stopped", { plan: prog.key, at: state.dayNumber });
+                refresh();
+              },
+            },
+          ]),
+      },
+      { text: "Cancel", style: "cancel" },
+    ]);
+  };
+
+  const nextSession = prog.next ? getProSessions().find((s) => s.key === prog.next.session) : null;
+  const openNext = () => {
+    if (!nextSession) return;
+    trackEvent("Beginner Plan Next Tapped", { plan: prog.key, next: nextSession.key });
+    router.push({
+      pathname: "/workouts/workoutlisting",
+      params: { selectedBodyPart: JSON.stringify({ id: nextSession.workoutId, name: nextSession.bodyPart, level: nextSession.level }) },
+    });
+  };
+
+  // The calendar's rows: the plan's short named phases.
+  const phases = prog.phases.map((ph) => ({ ...ph, days: prog.days.filter((d) => d.day >= ph.from && d.day <= ph.to) }));
+
+  return (
+    <SafeAreaView style={styles.screen} edges={["top", "left", "right"]}>
+      <View style={styles.header}>
+        <Pressable onPress={() => router.back()} hitSlop={10} style={styles.iconBtn} accessibilityLabel="Back">
+          <Ionicons name="arrow-back" size={ms(22)} color={colors.text} />
+        </Pressable>
+        <Text style={styles.headerTitle} numberOfLines={1}>
+          {prog.title}
+        </Text>
+        {state.started ? (
+          <Pressable onPress={openMenu} hitSlop={10} style={styles.iconBtn} accessibilityLabel="Plan options">
+            <Ionicons name="ellipsis-horizontal" size={ms(20)} color={colors.text} />
+          </Pressable>
+        ) : (
+          <View style={styles.iconBtnSpace} />
+        )}
+      </View>
+
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        {/* ── Hero: the goal and how far along you are ── */}
+        <LinearGradient colors={prog.gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
+          <View style={styles.heroRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.heroEyebrow}>BEGINNER PLAN · {total} DAYS</Text>
+              <Text style={styles.heroTitle}>{prog.headline}</Text>
+              <Text style={styles.heroGoal}>{prog.goal}</Text>
+            </View>
+            <Image source={prog.mark} style={styles.heroMark} contentFit="contain" />
+          </View>
+          <View style={styles.heroTrack}>
+            <View style={[styles.heroFill, { width: `${Math.max(state.progress * 100, state.started ? 4 : 0)}%` }]} />
+          </View>
+          <View style={styles.heroStats}>
+            <Text style={styles.heroStat}>
+              {state.status === "finished" ? "Plan complete" : `Day ${state.dayNumber} of ${total}`}
+            </Text>
+            <Text style={styles.heroStat}>
+              {state.doneCount}/{state.totalWorkouts} workouts
+            </Text>
+          </View>
+        </LinearGradient>
+
+        {prog.equipment && state.status !== "finished" ? (
+          <View style={styles.notice}>
+            <Ionicons name="construct-outline" size={ms(16)} color={colors.textLight} />
+            <Text style={styles.noticeText}>{prog.equipment}</Text>
+          </View>
+        ) : null}
+
+        {/* ── Today ── */}
+        <TodayCard
+          prog={prog}
+          state={state}
+          onStart={startDay}
+          onExercise={setExercise}
+          onRepeat={() => {
+            if (repeatToday(prog.key)) {
+              trackEvent("Beginner Plan Day Repeated", { plan: prog.key, day: state.day.day });
+              refresh();
+            }
+          }}
+          onStretch={() => {
+            const s = getProSessions().find((x) => x.key === "morning");
+            if (!s) return;
+            trackEvent("Beginner Plan Rest Stretch", { plan: prog.key, day: state.dayNumber });
+            router.push({
+              pathname: "/workouts/workoutlisting",
+              params: { selectedBodyPart: JSON.stringify({ id: s.workoutId, name: s.bodyPart, level: s.level }) },
+            });
+          }}
+          onRestart={() => {
+            restartProgram(prog.key);
+            trackEvent("Beginner Plan Restarted", { plan: prog.key, from: "finished" });
+            refresh();
+          }}
+          nextLabel={nextSession ? prog.next.label : null}
+          onNext={openNext}
+        />
+
+        {/* ── The whole plan, week by week ── */}
+        <Text style={styles.sectionTitle}>Your plan</Text>
+        <View style={styles.legend}>
+          <Legend color={GREEN} label="Done" />
+          <Legend ring label="Today" />
+          <Legend icon="moon" label="Rest" />
+        </View>
+        {phases.map((ph, pi) => {
+          const workouts = ph.days.filter((d) => d.type !== "rest");
+          const doneIn = workouts.filter((d) => state.done[d.day]).length;
+          return (
+            <View key={pi} style={styles.week}>
+              <View style={styles.weekHead}>
+                <Text style={styles.weekTitle}>{ph.title}</Text>
+                <Text style={styles.weekName} numberOfLines={1}>
+                  Days {ph.from}–{ph.to}
+                </Text>
+                <Text style={[styles.weekCount, doneIn === workouts.length && { color: GREEN }]}>
+                  {doneIn}/{workouts.length}
+                </Text>
+              </View>
+              <View style={styles.dots}>
+                {ph.days.map((d) => (
+                  <DayDot key={d.day} d={d} state={state} onPress={() => setPreview(d)} />
+                ))}
+              </View>
+            </View>
+          );
+        })}
+
+        {/* ── How it works ── */}
+        <View style={styles.howCard}>
+          <Text style={styles.howTitle}>How it works</Text>
+          {[
+            ["calendar-outline", `${prog.days.length} days: about 10 minutes, two days on, one day off`],
+            ["moon-outline", "Rest days are part of the plan: that's when you get stronger"],
+            ["refresh-outline", "Missed a day? No problem, your next workout waits for you"],
+            ["body-outline", "Slow and controlled beats fast. Stop if anything hurts"],
+          ].map(([icon, text]) => (
+            <View key={icon} style={styles.howRow}>
+              <View style={styles.howIcon}>
+                <Ionicons name={icon} size={ms(15)} color={prog.color} />
+              </View>
+              <Text style={styles.howText}>{text}</Text>
+            </View>
+          ))}
+        </View>
+      </ScrollView>
+
+      <DaySheet
+        prog={prog}
+        state={state}
+        day={preview}
+        onClose={() => setPreview(null)}
+        onStart={(d) => startDay(d, "calendar")}
+      />
+      <ExerciseSheet exercise={exercise} onClose={() => setExercise(null)} />
+    </SafeAreaView>
+  );
+}
+
+// ── Today card: one clear thing to do (or not) today ────────────────────────
+function TodayCard({ prog, state, onStart, onExercise, onRepeat, onStretch, onRestart, nextLabel, onNext }) {
+  const { status, day, next } = state;
+
+  if (status === "finished") {
+    return (
+      <View style={styles.card}>
+        <Text style={styles.bigEmoji}>🏆</Text>
+        <Text style={[styles.cardTitle, styles.centerText]}>Plan complete!</Text>
+        <Text style={[styles.cardSub, styles.centerText]}>
+          {state.totalWorkouts} workouts done. {prog.key === "pushup" ? "Push-ups are yours now 💪" : "You can pull your own weight now 💪"}
+        </Text>
+        <Text style={[styles.cardMeta, styles.centerText]}>Not there yet? Totally normal. Run it again: you&apos;ll start stronger.</Text>
+        {nextLabel ? (
+          <Pressable style={({ pressed }) => [styles.startBtn, { backgroundColor: prog.color }, pressed && styles.pressed]} onPress={onNext}>
+            <Ionicons name="arrow-forward" size={ms(18)} color="#FFFFFF" />
+            <Text style={styles.startText}>Next challenge: {nextLabel}</Text>
+          </Pressable>
+        ) : null}
+        <Pressable style={styles.textBtn} onPress={onRestart}>
+          <Text style={[styles.textBtnText, { color: prog.color }]}>Start the plan again</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  if (status === "rest") {
+    return (
+      <View style={styles.card}>
+        <View style={styles.cardHead}>
+          <View style={[styles.stateIcon, { backgroundColor: isDark ? "#25283A" : "#EEF2FF" }]}>
+            <Ionicons name="moon" size={ms(20)} color="#6366F1" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.eyebrow}>TODAY · DAY {day.day}</Text>
+            <Text style={styles.cardTitle}>Rest day</Text>
+          </View>
+        </View>
+        <Text style={styles.cardSub}>Your muscles get stronger while you rest. Sleep well and drink water.</Text>
+        <View style={styles.nextRow}>
+          <Ionicons name="calendar-outline" size={ms(15)} color={colors.textLight} />
+          <Text style={styles.nextText} numberOfLines={2}>
+            Next: <Text style={styles.nextStrong}>Day {next.day} · {next.title}</Text> {inDaysText(state.inDays)}
+          </Text>
+        </View>
+        <Pressable style={({ pressed }) => [styles.outlineBtn, pressed && styles.pressed]} onPress={onStretch}>
+          <Ionicons name="leaf-outline" size={ms(17)} color={GREEN} />
+          <Text style={[styles.outlineText, { color: GREEN }]}>Light stretch (optional)</Text>
+        </Pressable>
+        <Pressable style={styles.textBtn} onPress={() => onStart(next, "rest_early")}>
+          <Text style={[styles.textBtnText, { color: prog.color }]}>Feeling fresh? Start Day {next.day} now</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  if (status === "done_today") {
+    const restNext = next && next.day > day.day + 1;
+    return (
+      <View style={styles.card}>
+        <View style={styles.cardHead}>
+          <View style={[styles.stateIcon, { backgroundColor: GREEN + "22" }]}>
+            <Ionicons name="checkmark" size={ms(22)} color={GREEN} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.eyebrow}>TODAY · DAY {day.day}</Text>
+            <Text style={styles.cardTitle}>Day {day.day} done! 💪</Text>
+          </View>
+        </View>
+        <Text style={styles.cardSub}>Great work. One step closer to {prog.headline.replace("Your ", "your ")}.</Text>
+        {next ? (
+          <View style={styles.nextRow}>
+            <Ionicons name="calendar-outline" size={ms(15)} color={colors.textLight} />
+            <Text style={styles.nextText} numberOfLines={2}>
+              {restNext ? (
+                <>
+                  Tomorrow: <Text style={styles.nextStrong}>Rest day</Text>, then Day {next.day} · {next.title}
+                </>
+              ) : (
+                <>
+                  Tomorrow: <Text style={styles.nextStrong}>Day {next.day} · {next.title}</Text>
+                </>
+              )}
+            </Text>
+          </View>
+        ) : null}
+        <Pressable style={styles.textBtn} onPress={onRepeat}>
+          <Text style={[styles.textBtnText, { color: colors.textLight }]}>Too hard? Repeat Day {day.day} next time</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  // "new" or "ready": today's workout.
+  const plan = getDayPlan(prog.key, day.day);
+  const moves = groupedMoves(prog.key, day.day);
+  return (
+    <View style={styles.card}>
+      <View style={styles.cardHead}>
+        <View style={[styles.stateIcon, { backgroundColor: prog.color + "1F" }]}>
+          <Ionicons name={day.type === "test" ? "trophy" : "barbell"} size={ms(20)} color={prog.color} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.eyebrow}>
+            {status === "new" ? "START HERE" : "TODAY"} · DAY {day.day} OF {prog.days.length}
+          </Text>
+          <Text style={styles.cardTitle}>{day.title}</Text>
+        </View>
+      </View>
+      {state.lateDays > 0 ? (
+        <Text style={styles.welcomeBack}>Welcome back! Your plan waited for you 🙌</Text>
+      ) : null}
+      <Text style={styles.cardMeta}>
+        ~{plan?.minutes || 10} min · {moves.length} moves{day.needs === "bar" ? " · pull-up bar" : ""}
+      </Text>
+      <View style={styles.moves}>
+        {moves.map((m, i) => (
+          <Pressable
+            key={`${m.name}-${i}`}
+            style={({ pressed }) => [styles.moveRow, i > 0 && styles.moveRowNext, pressed && styles.pressed]}
+            onPress={() => onExercise(m.exercise)}
+            accessibilityRole="button"
+            accessibilityLabel={`${m.name}, ${m.sets > 1 ? `${m.sets} sets of ` : ""}${m.label}. How to do it`}
+          >
+            <View style={styles.moveThumb}>
+              {m.exercise.photo ? <Image source={m.exercise.photo} style={StyleSheet.absoluteFill} contentFit="contain" /> : null}
+            </View>
+            <Text style={styles.moveName} numberOfLines={1}>
+              {m.name}
+            </Text>
+            <Text style={styles.moveAmount}>{m.sets > 1 ? `${m.sets} × ${m.label}` : m.label}</Text>
+            <Ionicons name="information-circle-outline" size={ms(17)} color={colors.textMuted} />
+          </Pressable>
+        ))}
+      </View>
+      <Pressable
+        style={({ pressed }) => [styles.startBtn, { backgroundColor: prog.color }, pressed && styles.pressed]}
+        onPress={() => onStart(day, status === "new" ? "first" : "today")}
+        accessibilityRole="button"
+      >
+        <Ionicons name="play" size={ms(18)} color="#FFFFFF" />
+        <Text style={styles.startText}>{status === "new" ? "Start the plan" : `Start Day ${day.day}`}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+// ── One day in the calendar ─────────────────────────────────────────────────
+function DayDot({ d, state, onPress }) {
+  const done = !!state.done[d.day];
+  const current = state.status !== "finished" && d.day === state.dayNumber;
+  const rest = d.type === "rest";
+  const past = d.day < state.dayNumber || state.status === "finished";
+  let body;
+  if (done) body = <Ionicons name="checkmark" size={ms(16)} color="#FFFFFF" />;
+  else if (rest) body = <Ionicons name="moon" size={ms(12)} color={current ? colors.primary : past ? colors.textMuted : colors.track} />;
+  else if (d.type === "test") body = <Ionicons name="trophy" size={ms(14)} color={current ? colors.primary : "#F59E0B"} />;
+  else body = <Text style={[styles.dotNum, current && styles.dotNumCurrent]}>{d.day}</Text>;
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={3}
+      style={[
+        styles.dot,
+        rest && styles.dotRest,
+        done && styles.dotDone,
+        current && styles.dotCurrent,
+        current && done && styles.dotCurrentDone,
+      ]}
+      accessibilityRole="button"
+      accessibilityLabel={`Day ${d.day}, ${rest ? "rest day" : d.title}${done ? ", done" : ""}${current ? ", today" : ""}`}
+    >
+      {body}
+    </Pressable>
+  );
+}
+
+function Legend({ color, ring, icon, label }) {
+  return (
+    <View style={styles.legendItem}>
+      {icon ? (
+        <Ionicons name={icon} size={ms(11)} color={colors.textMuted} />
+      ) : (
+        <View style={[styles.legendDot, color && { backgroundColor: color }, ring && styles.legendRing]} />
+      )}
+      <Text style={styles.legendText}>{label}</Text>
+    </View>
+  );
+}
+
+// ── A day from the calendar: what's in it, and Start when it's the one ──────
+function DaySheet({ prog, state, day, onClose, onStart }) {
+  const insets = useSafeAreaInsets();
+  if (!day) return null;
+  const done = state.done[day.day];
+  const isNext = state.next && state.next.day === day.day && ["new", "ready", "rest"].includes(state.status);
+  const plan = day.type === "rest" ? null : getDayPlan(prog.key, day.day);
+  const moves = plan ? groupedMoves(prog.key, day.day) : [];
+  const locked = !done && !isNext && day.type !== "rest" && state.next && day.day > state.next.day;
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+      <View style={styles.sheetRoot}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <View style={[styles.sheet, { marginBottom: 12 + insets.bottom }]}>
+          <View style={styles.sheetHead}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.eyebrow}>
+                DAY {day.day} · {String(day.phase).toUpperCase()}
+                {done ? ` · DONE ${fmtDate(done).toUpperCase()}` : ""}
+              </Text>
+              <Text style={styles.cardTitle}>{day.title}</Text>
+            </View>
+            <Pressable onPress={onClose} hitSlop={10} style={styles.closeBtn} accessibilityLabel="Close">
+              <Ionicons name="close" size={ms(18)} color={colors.textMuted} />
+            </Pressable>
+          </View>
+          {day.type === "rest" ? (
+            <Text style={styles.cardSub}>A recovery day. Your muscles rebuild and get stronger today, so nothing to do.</Text>
+          ) : (
+            <>
+              <Text style={styles.cardMeta}>
+                ~{plan?.minutes || 10} min · {moves.length} moves{day.needs === "bar" ? " · pull-up bar" : ""}
+              </Text>
+              <View style={styles.moves}>
+                {moves.map((m, i) => (
+                  <View key={`${m.name}-${i}`} style={[styles.moveRow, i > 0 && styles.moveRowNext]}>
+                    <View style={styles.moveThumb}>
+                      {m.exercise.photo ? <Image source={m.exercise.photo} style={StyleSheet.absoluteFill} contentFit="contain" /> : null}
+                    </View>
+                    <Text style={styles.moveName} numberOfLines={1}>
+                      {m.name}
+                    </Text>
+                    <Text style={styles.moveAmount}>{m.sets > 1 ? `${m.sets} × ${m.label}` : m.label}</Text>
+                  </View>
+                ))}
+              </View>
+              {isNext && state.status !== "done_today" ? (
+                <Pressable style={({ pressed }) => [styles.startBtn, { backgroundColor: prog.color }, pressed && styles.pressed]} onPress={() => onStart(day)}>
+                  <Ionicons name="play" size={ms(18)} color="#FFFFFF" />
+                  <Text style={styles.startText}>Start Day {day.day}</Text>
+                </Pressable>
+              ) : done ? (
+                <Pressable style={({ pressed }) => [styles.outlineBtn, pressed && styles.pressed]} onPress={() => onStart(day)}>
+                  <Ionicons name="refresh" size={ms(17)} color={prog.color} />
+                  <Text style={[styles.outlineText, { color: prog.color }]}>Do it again</Text>
+                </Pressable>
+              ) : locked ? (
+                <View style={styles.lockedRow}>
+                  <Ionicons name="lock-closed" size={ms(14)} color={colors.textMuted} />
+                  <Text style={styles.lockedText}>Unlocks after Day {state.next.day}</Text>
+                </View>
+              ) : null}
+            </>
+          )}
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+// ── How to do a move ────────────────────────────────────────────────────────
+function ExerciseSheet({ exercise, onClose }) {
+  const insets = useSafeAreaInsets();
+  if (!exercise) return null;
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+      <View style={styles.sheetRoot}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <View style={[styles.sheet, { marginBottom: 12 + insets.bottom }]}>
+          <View style={styles.sheetHead}>
+            <Text style={[styles.cardTitle, { flex: 1 }]} numberOfLines={2}>
+              {exercise.name}
+            </Text>
+            <Pressable onPress={onClose} hitSlop={10} style={styles.closeBtn} accessibilityLabel="Close">
+              <Ionicons name="close" size={ms(18)} color={colors.textMuted} />
+            </Pressable>
+          </View>
+          {exercise.photo ? (
+            <View style={styles.exPhoto}>
+              <Image source={exercise.photo} style={StyleSheet.absoluteFill} contentFit="contain" />
+            </View>
+          ) : null}
+          {exercise.description ? <Text style={styles.cardSub}>{exercise.description}</Text> : null}
+          {(exercise.steps || []).map((s, i) => (
+            <View key={i} style={styles.stepRow}>
+              <View style={styles.stepNum}>
+                <Text style={styles.stepNumText}>{i + 1}</Text>
+              </View>
+              <Text style={styles.stepText}>{s}</Text>
+            </View>
+          ))}
+          <Pressable
+            style={({ pressed }) => [styles.outlineBtn, pressed && styles.pressed]}
+            onPress={() => {
+              successHaptic?.();
+              onClose();
+            }}
+          >
+            <Text style={[styles.outlineText, { color: colors.text }]}>Got it</Text>
+          </Pressable>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const DOT = ms(36);
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.screen },
+  center: { alignItems: "center", justifyContent: "center" },
+  centerText: { textAlign: "center" },
+  pressed: { opacity: 0.88 },
+  header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  iconBtn: {
+    width: ms(38),
+    height: ms(38),
+    borderRadius: ms(19),
+    backgroundColor: colors.card,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  iconBtnSpace: { width: ms(38) },
+  headerTitle: { flex: 1, fontFamily: "OpenSans_700Bold", fontSize: ms(17), color: colors.text },
+  content: { paddingHorizontal: 16, paddingBottom: 40 },
+
+  hero: { borderRadius: 20, padding: 16, marginTop: 4 },
+  heroRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  heroEyebrow: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(10.5), color: "rgba(255,255,255,0.85)", letterSpacing: 0.8 },
+  heroTitle: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(22), color: "#FFFFFF", marginTop: 2 },
+  heroGoal: { fontFamily: "OpenSans_500Medium", fontSize: ms(12.5), color: "rgba(255,255,255,0.92)", marginTop: 2 },
+  heroMark: { width: ms(76), height: ms(76) },
+  heroTrack: { height: 8, borderRadius: 4, backgroundColor: "rgba(255,255,255,0.3)", marginTop: 14, overflow: "hidden" },
+  heroFill: { height: "100%", borderRadius: 4, backgroundColor: "#FFFFFF" },
+  heroStats: { flexDirection: "row", justifyContent: "space-between", marginTop: 6 },
+  heroStat: { fontFamily: "OpenSans_700Bold", fontSize: ms(12), color: "#FFFFFF" },
+
+  notice: {
+    flexDirection: "row",
+    gap: 8,
+    alignItems: "flex-start",
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+  },
+  noticeText: { flex: 1, fontFamily: "OpenSans_500Medium", fontSize: ms(12), color: colors.textLight, lineHeight: ms(17) },
+
+  card: {
+    marginTop: 14,
+    backgroundColor: colors.card,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    padding: 16,
+  },
+  cardHead: { flexDirection: "row", alignItems: "center", gap: 12 },
+  stateIcon: { width: ms(42), height: ms(42), borderRadius: ms(14), alignItems: "center", justifyContent: "center" },
+  eyebrow: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(10), color: colors.textMuted, letterSpacing: 0.8 },
+  cardTitle: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(17), color: colors.text, marginTop: 1 },
+  cardSub: { fontFamily: "OpenSans_500Medium", fontSize: ms(13), color: colors.textLight, lineHeight: ms(19), marginTop: 10 },
+  cardMeta: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(12), color: colors.textMuted, marginTop: 10 },
+  welcomeBack: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(12.5), color: GREEN, marginTop: 10 },
+  bigEmoji: { fontSize: ms(44), textAlign: "center" },
+
+  moves: { marginTop: 8 },
+  moveRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 7 },
+  moveRowNext: { borderTopWidth: 1, borderTopColor: colors.hairline },
+  moveThumb: { width: ms(48), height: ms(32), borderRadius: 8, overflow: "hidden", backgroundColor: "#F5F5F5" },
+  moveName: { flex: 1, fontFamily: "OpenSans_600SemiBold", fontSize: ms(13), color: colors.text },
+  moveAmount: { fontFamily: "OpenSans_700Bold", fontSize: ms(12.5), color: colors.text },
+
+  startBtn: {
+    marginTop: 14,
+    height: ms(50),
+    borderRadius: 14,
+    backgroundColor: colors.primary,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  startText: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(15), color: "#FFFFFF" },
+  outlineBtn: {
+    marginTop: 14,
+    height: ms(46),
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: colors.hairline,
+    backgroundColor: colors.card,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  outlineText: { fontFamily: "OpenSans_700Bold", fontSize: ms(14) },
+  textBtn: { alignSelf: "center", paddingVertical: 10, marginTop: 4 },
+  textBtnText: { fontFamily: "OpenSans_700Bold", fontSize: ms(13) },
+  nextRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 12,
+    padding: 10,
+    borderRadius: 12,
+    backgroundColor: colors.screen,
+  },
+  nextText: { flex: 1, fontFamily: "OpenSans_500Medium", fontSize: ms(12.5), color: colors.textLight },
+  nextStrong: { fontFamily: "OpenSans_700Bold", color: colors.text },
+
+  sectionTitle: { fontFamily: "OpenSans_700Bold", fontSize: ms(15.5), color: colors.text, marginTop: 22 },
+  legend: { flexDirection: "row", gap: 14, marginTop: 6, marginBottom: 4 },
+  legendItem: { flexDirection: "row", alignItems: "center", gap: 5 },
+  legendDot: { width: 10, height: 10, borderRadius: 5 },
+  legendRing: { borderWidth: 2, borderColor: colors.primary, backgroundColor: "transparent" },
+  legendText: { fontFamily: "OpenSans_500Medium", fontSize: ms(11), color: colors.textMuted },
+  week: {
+    marginTop: 10,
+    backgroundColor: colors.card,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    padding: 12,
+  },
+  weekHead: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 10 },
+  weekTitle: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(13), color: colors.text },
+  weekName: { flex: 1, fontFamily: "OpenSans_500Medium", fontSize: ms(12), color: colors.textMuted },
+  weekCount: { fontFamily: "OpenSans_700Bold", fontSize: ms(12), color: colors.textMuted },
+  dots: { flexDirection: "row", gap: ms(10) },
+  dot: {
+    width: DOT,
+    height: DOT,
+    borderRadius: DOT / 2,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.card,
+    borderWidth: 1.5,
+    borderColor: colors.track,
+  },
+  dotRest: { backgroundColor: colors.screen, borderColor: "transparent" },
+  dotDone: { backgroundColor: GREEN, borderColor: GREEN },
+  dotCurrent: { borderWidth: 2.5, borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  dotCurrentDone: { backgroundColor: GREEN },
+  dotNum: { fontFamily: "OpenSans_700Bold", fontSize: ms(12.5), color: colors.textMuted },
+  dotNumCurrent: { color: colors.primary },
+
+  howCard: { marginTop: 18, padding: 14, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.hairline },
+  howTitle: { fontFamily: "OpenSans_700Bold", fontSize: ms(14), color: colors.text, marginBottom: 4 },
+  howRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 8 },
+  howIcon: { width: ms(28), height: ms(28), borderRadius: ms(9), backgroundColor: colors.screen, alignItems: "center", justifyContent: "center" },
+  howText: { flex: 1, fontFamily: "OpenSans_500Medium", fontSize: ms(12.5), color: colors.textLight },
+
+  sheetRoot: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.45)" },
+  sheet: { backgroundColor: colors.card, borderRadius: 24, marginHorizontal: 12, padding: 16, maxHeight: "86%" },
+  sheetHead: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
+  closeBtn: {
+    width: ms(30),
+    height: ms(30),
+    borderRadius: ms(15),
+    backgroundColor: colors.screen,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  lockedRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 14, paddingVertical: 8 },
+  lockedText: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(12.5), color: colors.textMuted },
+  exPhoto: { width: "100%", aspectRatio: 3 / 2, borderRadius: 14, overflow: "hidden", backgroundColor: "#FFFFFF", marginTop: 12 },
+  stepRow: { flexDirection: "row", alignItems: "flex-start", gap: 10, marginTop: 10 },
+  stepNum: { width: ms(22), height: ms(22), borderRadius: ms(11), backgroundColor: colors.primarySoft, alignItems: "center", justifyContent: "center" },
+  stepNumText: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(11.5), color: colors.primary },
+  stepText: { flex: 1, fontFamily: "OpenSans_500Medium", fontSize: ms(13), color: colors.text, lineHeight: ms(19) },
+});

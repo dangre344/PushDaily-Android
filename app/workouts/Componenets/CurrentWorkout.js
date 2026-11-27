@@ -3,6 +3,7 @@ import { Audio } from "expo-av";
 import { useFocusEffect } from "expo-router";
 import * as Speech from "expo-speech";
 import { coachVoice } from "../../../constants/coachVoice";
+import { getWorkoutSettings } from "../../../constants/workoutSettings";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIsFocused } from "@react-navigation/native";
 import {
@@ -38,6 +39,15 @@ AsyncStorage.getItem(K_VOICE_MUTED)
     if (sessionVoiceMuted === null) sessionVoiceMuted = v === "true";
   })
   .catch(() => {});
+
+/**
+ * Called when a workout opens. Sound is ON for every new workout; only the
+ * "Always mute" setting starts it silent. Muting with the speaker button
+ * lasts for the rest of that workout only.
+ */
+export const applyAlwaysMute = () => {
+  sessionVoiceMuted = !!getWorkoutSettings().alwaysMute;
+};
 
 // Exercise videos are square: show them in a square box (full width), capped
 // so the timer/controls stay on screen on short phones. The videos' own
@@ -316,7 +326,9 @@ export default function CurrentWorkout({
       await speakText(introText);
       await delay(1000);
 
-      const stepsText = (workout.steps ?? [])
+      const settings = getWorkoutSettings();
+      // Coach tips off → skip reading the steps aloud.
+      const stepsText = (settings.coachTips ? workout.steps ?? [] : [])
         .map((step, stepIndex) => `Step ${stepIndex + 1}: ${step}`)
         .join(". ");
 
@@ -556,6 +568,7 @@ export default function CurrentWorkout({
             />
           ) : (
             <>
+              {workout.image ? (
               <Animated.Image
                 source={{ uri: workout.image }}
                 style={[
@@ -566,6 +579,7 @@ export default function CurrentWorkout({
                 ]}
                 resizeMode="cover"
               />
+              ) : null}
 
               <View style={styles.imageGradient}>
                 <Image

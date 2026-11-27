@@ -45,6 +45,8 @@ const BUCKETS = [
       "Done and dusted, {name} 🎉",
       "Logged it, {name}. Rest easy 💪",
       "That's today handled 🔥",
+      "Look at you, actually doing it 😎",
+      "Sofa is jealous. Good 🛋️",
     ],
   },
   {
@@ -54,6 +56,8 @@ const BUCKETS = [
       "{days} on the line, {name} ⏰",
       "Don't break it now, {name} 🔥",
       "Still time, {name}. Just 10 min ⏳",
+      "{days} streak. Gone at midnight? 😬",
+      "Bold move, waiting this long 👀",
     ],
   },
   {
@@ -65,6 +69,8 @@ const BUCKETS = [
       "Push-ups alone again 🥲",
       "Remember me? Your trainer 😢",
       "The couch is winning 🛋️",
+      "Even your shoes gave up 👟",
+      "I'm not mad. Just sweaty alone 😐",
     ],
   },
   {
@@ -75,6 +81,8 @@ const BUCKETS = [
       "Rest week's over, {name} 😤",
       "Few days off. Bounce back 💪",
       "One session. Let's roll again",
+      "Oh, you remember me? 🙃",
+      "Vacation's over, {name} 😏",
     ],
   },
   {
@@ -85,6 +93,8 @@ const BUCKETS = [
       "Rise and grind, {name} 💪",
       "Water first. Then push-ups 💧",
       "Morning, {name}. Body's ready ⚡",
+      "Snooze button won again? ⏰",
+      "Coffee won't do push-ups ☕",
     ],
   },
   {
@@ -94,6 +104,8 @@ const BUCKETS = [
       "You're warm now, {name}. Let's move 💪",
       "Perfect time, {name}. 10 minutes ⏱️",
       "Your body is ready. Are you? 💪",
+      "Busy? Your muscles aren't 😴",
+      "10 min. You scroll more 📱",
     ],
   },
   {
@@ -103,6 +115,8 @@ const BUCKETS = [
       "Day {next} starts now, {name} 💪",
       "🔥 {days} in. Don't stop, {name}",
       "Beat yesterday, {name}? 😈",
+      "Who are you and what's this streak? 😳",
+      "Showing off now, {name} 😎",
     ],
   },
   {
@@ -113,6 +127,8 @@ const BUCKETS = [
       "The sofa can wait 🛋️",
       "Excuses burn zero calories 😏",
       "Excuses lift more than you 😏",
+      "Lunch digested. Excuses too? 🍛",
+      "That reel can wait, {name} 📱",
     ],
   },
   {
@@ -122,6 +138,8 @@ const BUCKETS = [
       "I'm waiting, {name}. Your workout isn't 😏",
       "Think you can beat yesterday? 😈",
       "One set beats zero. Every time.",
+      "Tick tock, {name} ⏰",
+      "Planning to workout ≠ working out 🙄",
     ],
   },
   {
@@ -131,6 +149,8 @@ const BUCKETS = [
       "Prime time, {name}. Let's crush it 🔥",
       "Best hour of the day. Go 💪",
       "No excuses, {name}. 10 minutes.",
+      "Netflix will wait. Promise 📺",
+      "Your excuse list is getting long 📝",
     ],
   },
   {
@@ -140,6 +160,8 @@ const BUCKETS = [
       "You know what time it is, {name} 😎",
       "Let's finish the day strong 🔥",
       "10 minutes before dinner? 💪",
+      "Dinner first? Classic move 🍽️",
+      "Sun's down. You're not done 🌇",
     ],
   },
   {
@@ -149,6 +171,8 @@ const BUCKETS = [
       "Just 5 minutes today, {name}? 🥹",
       "Before bed, {name}. 10 minutes 🌙",
       "Late, but not too late ⏰",
+      "Tomorrow? That's what you said yesterday 🙄",
+      "Bed's not going anywhere 🛏️",
     ],
   },
   {
@@ -158,6 +182,8 @@ const BUCKETS = [
       "Let's start today, {name} 💪",
       "First session is the hardest. Go 🚀",
       "Tap me. Let's build something 💪",
+      "Downloaded me and ghosted? 👻",
+      "I don't bite. Squats might 😅",
     ],
   },
 ];

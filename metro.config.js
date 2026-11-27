@@ -20,4 +20,13 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     : context.resolveRequest(context, target, platform);
 };
 
+// Native build output under android/ (Gradle, CMake .cxx) churns thousands of
+// temp files while a build runs; watching them crashed Metro on Windows.
+// Nothing in there is JavaScript, so keep it out of the file map entirely.
+const nativeBuildDirs = /[\/\\]android[\/\\](app[\/\\])?(build|\.cxx|\.gradle)[\/\\].*/;
+const existing = config.resolver.blockList;
+config.resolver.blockList = existing
+  ? [].concat(existing, nativeBuildDirs)
+  : nativeBuildDirs;
+
 module.exports = config;

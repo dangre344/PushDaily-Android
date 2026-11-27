@@ -27,12 +27,14 @@ import { scheduleQuizReminder } from "../../constants/quizNotifications.js";
 import { upgradeWaterRemindersIfNeeded } from "../../constants/waterReminder.js";
 import { upgradeWorkoutRemindersIfNeeded } from "../../constants/workoutReminders.js";
 import { useUser } from "../../constants/UserContext.js";
+import { initPurchases } from "../../constants/pro";
+import { syncWaitlist } from "../../constants/proWaitlist";
 import { registerTabNavigation } from "../../constants/tabNavigation.js";
 import { scaling } from "../../constants/useScaling";
-import EventScreen from "../event/EventScreen.js";
+import DiscoverScreen from "../discover/DiscoverScreen.js";
+import EventHub from "../event/EventHub.js";
 import ProfileScreen from "../profile/ProfileScreen.js";
 import ProgressScreen from "../progress/ProgressScreen.js";
-import QuizScreen from "../quiz/QuizScreen.js";
 import WorkoutScreen from "../workouts/workoutscreen.js";
 
 const { scaleHeight, scaleWidth, moderateScale } = scaling();
@@ -41,14 +43,12 @@ const Tab = createBottomTabNavigator();
 const ms = (n) => scaling().moderateScale(n);
 const { width } = Dimensions.get("window");
 
+// Five tabs, Workouts in the centre. Quiz lives inside Event; Attendance is
+// now Report.
 const TABS = [
-  { name: "Quiz", icon: "help-circle-outline", activeIcon: "help-circle" },
+  { name: "Report", icon: "stats-chart-outline", activeIcon: "stats-chart" },
 
-  {
-    name: "Attendance",
-    icon: "stats-chart-outline",
-    activeIcon: "stats-chart",
-  },
+  { name: "Discover", icon: "compass-outline", activeIcon: "compass" },
 
   { name: "Workouts", icon: "barbell-outline", activeIcon: "barbell" },
 
@@ -146,6 +146,9 @@ const TabButton = ({ tab, isFocused, onPress }) => {
 
       {/* Label slides up and fades in when active */}
       <Animated.Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.8}
         style={[
           tabStyles.label,
           {
@@ -250,6 +253,16 @@ export default function AppLayout() {
     }, 3000);
   }, [user?._id]);
 
+  // Push Daily Pro: tie purchases to this user and refresh the entitlement
+  // (cached on the phone, so Pro also works offline). No-op without a key.
+  useEffect(() => {
+    if (!user?._id) return;
+    return runAfterStartup(() => {
+      initPurchases();
+      syncWaitlist(); // a pre-registration that couldn't upload earlier
+    }, 1500);
+  }, [user?._id]);
+
   // First app open only: walk the user through the tabs. Delayed slightly so
   // it doesn't collide with the tab bar's own entrance animation.
   useEffect(() => {
@@ -279,13 +292,13 @@ export default function AppLayout() {
           focus: () => trackScreen(route.name),
         })}
       >
-        <Tab.Screen name="Quiz" component={QuizScreen} />
+        <Tab.Screen name="Report" component={ProgressScreen} />
 
-        <Tab.Screen name="Attendance" component={ProgressScreen} />
+        <Tab.Screen name="Discover" component={DiscoverScreen} />
 
         <Tab.Screen name="Workouts" component={WorkoutScreen} />
 
-        <Tab.Screen name="Event" component={EventScreen} />
+        <Tab.Screen name="Event" component={EventHub} />
         <Tab.Screen name="Profile" component={ProfileScreen} />
       </Tab.Navigator>
 
@@ -326,7 +339,7 @@ const tabStyles = StyleSheet.create({
   inner: {
     flexDirection: "row",
     paddingTop: ms(8),
-    paddingHorizontal: ms(8),
+    paddingHorizontal: ms(4),
   },
   btn: {
     flex: 1,
@@ -336,7 +349,7 @@ const tabStyles = StyleSheet.create({
     minHeight: ms(52),
   },
   iconWrap: {
-    width: ms(46),
+    width: ms(42),
     height: ms(36),
     alignItems: "center",
     justifyContent: "center",
@@ -344,7 +357,7 @@ const tabStyles = StyleSheet.create({
   },
   activePill: {
     position: "absolute",
-    width: ms(46),
+    width: ms(42),
     height: ms(36),
     borderRadius: ms(12),
     backgroundColor: colors.primary + "20",

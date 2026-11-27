@@ -7,9 +7,18 @@ export const registerTabNavigation = (nav) => {
   tabNav = nav;
 };
 
+// Old tab names still used by notifications, widgets and older deep links:
+// the quiz opens from the Event tab (its own screen), Attendance is now Report.
+const ALIASES = {
+  Quiz: (p) => ["Event", { ...p, segment: "quiz", at: Date.now() }],
+  Event: (p) => ["Event", { segment: "pushup", ...p, at: Date.now() }],
+  Attendance: (p) => ["Report", p],
+};
+
 export const switchToTab = (name, params) => {
   try {
-    tabNav?.navigate(name, params);
+    const [target, args] = ALIASES[name] ? ALIASES[name](params) : [name, params];
+    tabNav?.navigate(target, args);
     return true;
   } catch {
     return false;
@@ -22,4 +31,4 @@ export const switchToTab = (name, params) => {
  * it after the user has moved the calendar elsewhere.
  */
 export const openAttendanceOn = (dateKey) =>
-  switchToTab("Attendance", { date: dateKey, at: Date.now() });
+  switchToTab("Report", { date: dateKey, at: Date.now() });

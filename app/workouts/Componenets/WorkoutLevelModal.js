@@ -18,7 +18,9 @@ import { Button } from "../../../components/ui/Button.js";
 import { OptionCardController } from "../../../components/ui/OptionCard.js";
 import { colors } from "../../../constants/colors.js";
 import { workoutListGlobal } from "../../../constants/Constants.js";
+import { injuriesAffecting } from "../../../constants/injuries.js";
 import { Logger } from "../../../constants/Logger.js";
+import { useUser } from "../../../constants/UserContext.js";
 import { scaling } from "../../../constants/useScaling.js";
 
 const WorkoutLevelModal = ({
@@ -29,6 +31,8 @@ const WorkoutLevelModal = ({
   setOpenModal,
   selectedBodyPart,
 }) => {
+  const { user } = useUser() || {};
+  const injuryHits = injuriesAffecting(selectedBodyPart?.bodyPart, user?.injuries);
   Logger.log(
     "WorkoutLevelModal rendered with selectedBodyPart:",
     selectedBodyPart,
@@ -115,6 +119,11 @@ const WorkoutLevelModal = ({
 
             <Text style={styles.title}>{t("yourFitnessLevel")}</Text>
             <Text style={styles.subtitle}>{t("selectExpLevel")}</Text>
+            {injuryHits.length ? (
+              <Text style={styles.healthNote}>
+                ⚠️ You told us about your {injuryHits.join(" & ").toLowerCase()}. Start with Beginner, go slow and skip any move that hurts. Recovery workouts are in the Workouts tab.
+              </Text>
+            ) : null}
             {selectedBodyPart?.bodyPart === "Kegel Stamina" ? (
               <Text style={styles.healthNote}>
                 Pregnant, postpartum or have pelvic pain? Check with a doctor first.

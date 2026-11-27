@@ -1,21 +1,22 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { nativeApplicationVersion, nativeBuildVersion } from "expo-application";
 import { LinearGradient } from "expo-linear-gradient";
-import * as Notifications from "expo-notifications";
 import { router, useFocusEffect } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Animated,
+  Image,
   Linking,
   Platform,
   Share,
   StyleSheet,
+  Switch,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
-import { BannerAd } from "react-native-google-mobile-ads";
+import { BannerAd } from "../../ads/ProBannerAd";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { AD_UNIT_IDS, BannerAdSize } from "../../ads/Admobmanager";
 import { FemaleIcon, ManIconSVG } from "../../assets/AllSvgs";
@@ -23,7 +24,8 @@ import NotificationDialog from "../../components/ui/NotificationDialog";
 import { maybeAskForReview } from "../../constants/appReview";
 import { bubbleScrollFade } from "../../constants/bubbleMessage";
 import { colors, isDark } from "../../constants/colors";
-import { tapHaptic } from "../../constants/haptics";
+import { successHaptic, tapHaptic } from "../../constants/haptics";
+import { enableNotifications, useNotificationPermission } from "../../constants/notificationPermission";
 import { Logger } from "../../constants/Logger";
 import { trackEvent } from "../../constants/mixpanel";
 import { isPartnerMode } from "../../constants/periodReminders";
@@ -35,17 +37,43 @@ import { useUser } from "../../constants/UserContext";
 import { scaling } from "../../constants/useScaling";
 import { saveUserBadge } from "../../constants/utils";
 import {
+  EXPRESSION_IMAGES,
   syncWidget,
   trackWidgetGuideOpened,
 } from "../../constants/widgetPromo";
 import WorkoutBadgeInfo, { getUserBadge } from "../home/WorkoutBadgeInfo";
+import {
+  isProActive,
+  manageSubscriptionUrl,
+  onProChange,
+  openPro,
+  subscriptionNotice,
+} from "../../constants/pro";
+import { isOnWaitlist, PRO_SALES_OPEN } from "../../constants/proWaitlist";
+
+// The Pro row tells members what's going on with their subscription.
+const fmtDay = (ms) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+const proRowText = (active) => {
+  if (!PRO_SALES_OPEN && !active) {
+    return isOnWaitlist()
+      ? { label: "You're on the Pro list ✓", subtitle: "We'll notify you the moment it launches" }
+      : { label: "Pro is coming soon", subtitle: "Pre-register free for early access 🔓" };
+  }
+  const n = subscriptionNotice();
+  if (n?.kind === "billing") return { label: "Payment problem", subtitle: "Update it in Google Play to keep Pro" };
+  if (n?.kind === "ending") {
+    return { label: `Pro ends ${fmtDay(n.until)}`, subtitle: "Tap to keep every session unlocked" };
+  }
+  if (active) return { label: "Push Daily Pro · Active", subtitle: "Thanks for your support 💛" };
+  if (n?.kind === "lapsed") return { label: "Come back to Pro", subtitle: "Your welcome-back offer is waiting" };
+  return { label: "Go Pro", subtitle: "All sessions unlocked · zero ads 🔓" };
+};
 import MilestonesModal from "./MilestonesModal";
 import { AboutModal } from "./privacy/AboutModal";
 import { PrivacyPolicyModal } from "./privacy/PrivacyPolicyModal";
 import StatsModal from "./StatsModal";
 import SupportSheet from "./SupportSheet";
 import FeedbackSheet from "./FeedbackSheet";
-import ThemeToggleButton from "./ThemeToggleButton";
 import WidgetGuideModal from "./WidgetGuideModal";
 
 const ms = (n) => scaling().moderateScale(n);
@@ -142,31 +170,36 @@ const handleOpenInstagram = async () => {
 };
 
 // ─── Menu sections ────────────────────────────────────────────────────────────
+// Pro is its own highlighted card at the top and the notifications prompt only
+// shows while they are off (see ProCard / NotifBanner). Order = priority.
 const MENU_SECTIONS = [
   {
-    title: "Progress",
-    items: [{ label: "Milestones", icon: "trophy-outline", key: "milestones" }],
-  },
-  {
-    title: "Health & reminders",
+    title: "Progress & health",
     items: [
+      { label: "Milestones", icon: "trophy-outline", key: "milestones" },
       {
-        label: "Water Reminder & Period Tracking",
-        subtitle: "Hydration reminders & track your period cycle",
+        label: "Water & Period",
+        subtitle: "Reminders & cycle tracking",
         icon: "water-outline",
         key: "water",
       },
-      { label: "Notifications", icon: "notifications-outline", key: "notifs" },
     ],
   },
   {
-    title: "More",
+    title: "General",
     items: [
       {
+        label: "Settings",
+        subtitle: "Workout, notifications, theme",
+        icon: "settings-outline",
+        key: "workoutsettings",
+      },
+      {
         label: "Home-screen widget",
-        icon: "grid-outline",
+        mascot: EXPRESSION_IMAGES.phone,
         key: "widget",
-        subtitle: "80% of users stay consistent after adding it",
+        subtitle: "80% stay more consistent",
+        subIcon: "trending-up",
       },
       {
         label: "Follow on Instagram",
@@ -177,6 +210,113 @@ const MENU_SECTIONS = [
     ],
   },
 ];
+
+// Pro row tap: members (and anyone with a payment problem) go to the Play
+// subscription page, everyone else to the paywall.
+const openProFromProfile = () => {
+  tapHaptic();
+  const notice = subscriptionNotice();
+  if (isProActive() || notice?.kind === "billing") {
+    trackEvent("Manage Subscription Tapped", { from: "profile" });
+    Linking.openURL(manageSubscriptionUrl()).catch(() => {});
+  } else {
+    openPro(router, "profile");
+  }
+};
+
+/** The first thing on Profile: a bright Pro card (red when payment failed). */
+const ProCard = ({ active }) => {
+  const t = proRowText(active);
+  const billing = subscriptionNotice()?.kind === "billing";
+  const grad = billing ? ["#F87171", "#DC2626"] : ["#FF9A5C", "#FF6B35"];
+  const cta = billing ? "Fix" : active ? "Manage" : PRO_SALES_OPEN ? "See plans" : isOnWaitlist() ? "View" : "Join";
+  return (
+    <TouchableOpacity
+      activeOpacity={0.9}
+      onPress={openProFromProfile}
+      style={proStyles.wrap}
+      accessibilityRole="button"
+      accessibilityLabel={`${t.label}. ${t.subtitle}`}
+    >
+      <LinearGradient colors={grad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={proStyles.card}>
+        <View style={proStyles.glow} />
+        <View style={proStyles.icon}>
+          <Ionicons name={billing ? "alert" : "diamond"} size={ms(20)} color={grad[1]} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={proStyles.title} numberOfLines={1}>
+            {t.label}
+          </Text>
+          <Text style={proStyles.sub} numberOfLines={2}>
+            {t.subtitle}
+          </Text>
+        </View>
+        <View style={proStyles.cta}>
+          <Text style={[proStyles.ctaText, { color: grad[1] }]}>{cta}</Text>
+        </View>
+      </LinearGradient>
+    </TouchableOpacity>
+  );
+};
+
+/**
+ * Shown only while notifications are off: a switch in the off position and
+ * what they are missing. Hidden once they're on (the switch lives in Settings).
+ */
+const NotifBanner = ({ user, onBlocked }) => {
+  const { known, granted, refresh } = useNotificationPermission();
+  const [pending, setPending] = useState(false);
+  useFocusEffect(
+    useCallback(() => {
+      refresh();
+    }, [refresh]),
+  );
+  if (!known || granted) return null;
+
+  const turnOn = async () => {
+    if (pending) return;
+    tapHaptic();
+    setPending(true);
+    trackEvent("Notifications Enable Tapped", { from: "profile_banner" });
+    const res = await enableNotifications(user);
+    setPending(false);
+    if (res === "granted") {
+      successHaptic();
+      trackEvent("Notifications Enabled", { from: "profile_banner" });
+    } else if (res === "denied") {
+      onBlocked();
+    }
+    refresh();
+  };
+
+  return (
+    <TouchableOpacity
+      activeOpacity={0.85}
+      onPress={turnOn}
+      style={notifStyles.card}
+      accessibilityRole="switch"
+      accessibilityState={{ checked: false }}
+      accessibilityLabel="Notifications are off. You are missing all reminders. Turn on"
+    >
+      <View style={notifStyles.icon}>
+        <Ionicons name="notifications-off" size={ms(18)} color="#DC2626" />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={notifStyles.title}>Notifications are off</Text>
+        <Text style={notifStyles.sub} numberOfLines={2}>
+          You&apos;re missing all reminders: workouts, water and quiz
+        </Text>
+      </View>
+      <Switch
+        value={pending}
+        onValueChange={turnOn}
+        trackColor={{ true: colors.primary, false: colors.track }}
+        thumbColor="#FFFFFF"
+      />
+    </TouchableOpacity>
+  );
+};
+
 // Stats → the stats strip. Rate / Share → one two-button card. Buy me a
 // coffee → its own card. Privacy / About → footer links. See ProfileScreen.
 
@@ -257,68 +397,6 @@ const MenuRow = ({
   const onPressOut = () =>
     Animated.spring(scaleAnim, { toValue: 1, useNativeDriver: true }).start();
 
-  const showNotificationDialog = ({
-    type,
-    title,
-    message,
-    primaryText,
-    secondaryText,
-    onPrimaryPress,
-    setNotificationDialog,
-  }) => {
-    setNotificationDialog({
-      visible: true,
-      type,
-      title,
-      message,
-      primaryText,
-      secondaryText,
-      onPrimaryPress,
-    });
-  };
-
-  const handleNotifications = async (setNotificationDialog) => {
-    const { status: existing } = await Notifications.getPermissionsAsync();
-
-    if (existing === "granted") {
-      showNotificationDialog({
-        type: "warning",
-        title: "Notifications Enabled",
-        message:
-          "Notifications are already enabled for Push Daily. You can manage notification preferences from your device settings.",
-        primaryText: "Manage Settings",
-        secondaryText: "OK",
-        onPrimaryPress: () => Linking.openSettings(),
-        setNotificationDialog,
-      });
-      return;
-    }
-
-    const { status } = await Notifications.requestPermissionsAsync();
-
-    if (status === "granted") {
-      showNotificationDialog({
-        type: "success",
-        title: "Notifications Enabled 🎉",
-        message:
-          "You will now receive workout reminders and progress updates to help you stay consistent.",
-        primaryText: "Great!",
-        setNotificationDialog,
-      });
-    } else {
-      showNotificationDialog({
-        type: "denied",
-        title: "Permission Denied",
-        message:
-          "Enable notifications in your device settings to receive workout reminders and progress updates.",
-        primaryText: "Open Settings",
-        secondaryText: "Cancel",
-        onPrimaryPress: () => Linking.openSettings(),
-        setNotificationDialog,
-      });
-    }
-  };
-
   return (
     <Animated.View style={{ transform: [{ scale: scaleAnim }] }}>
       <TouchableOpacity
@@ -348,10 +426,11 @@ const MenuRow = ({
             setMilestonesVisible(true);
           } else if (item.key === "stats") {
             setStatsVisible(true);
+          } else if (item.key === "workoutsettings") {
+            trackEvent("Settings Tapped", { from: "profile" });
+            router.push("/profile/workoutsettings");
           } else if (item.key === "water") {
             router.push("/profile/water");
-          } else if (item.key === "notifs") {
-            handleNotifications(setNotificationDialog);
           } else if (item.key === "instagram") {
             handleOpenInstagram();
           } else if (item.key === "privacy") {
@@ -367,7 +446,11 @@ const MenuRow = ({
       >
         {/* A gradient item (Instagram) gets the real brand mark — a flat tint
             would not read as the logo. Everything else keeps the tinted puck. */}
-        {item.gradient ? (
+        {item.mascot ? (
+          <View style={[menuStyles.iconWrap, { backgroundColor: ROW_TINT_BG }]}>
+            <Image source={item.mascot} style={menuStyles.mascot} resizeMode="contain" />
+          </View>
+        ) : item.gradient ? (
           <LinearGradient
             colors={item.gradient}
             start={{ x: 0, y: 1 }}
@@ -384,9 +467,12 @@ const MenuRow = ({
         <View style={menuStyles.labelWrap}>
           <Text style={menuStyles.label}>{item.label}</Text>
           {item.subtitle ? (
-            <Text style={menuStyles.subtitle} numberOfLines={1}>
-              {item.subtitle}
-            </Text>
+            <View style={menuStyles.subRow}>
+              {item.subIcon ? <Ionicons name={item.subIcon} size={ms(13)} color="#10B981" /> : null}
+              <Text style={[menuStyles.subtitle, item.subIcon && menuStyles.subtitleGood]} numberOfLines={1}>
+                {item.subtitle}
+              </Text>
+            </View>
           ) : null}
         </View>
         <Ionicons name="chevron-forward" size={ms(16)} color={colors.dim} />
@@ -406,6 +492,8 @@ export default function ProfileScreen() {
 
   const { user } = useUser();
   const [streak, setStreak] = useState(0);
+  const [proActive, setProActive] = useState(isProActive);
+  useEffect(() => onProChange((s) => setProActive(!!s.active)), []);
 
   const openEditProfile = () => {
     tapHaptic();
@@ -551,7 +639,9 @@ export default function ProfileScreen() {
     .join(" · ");
 
   return (
-    <SafeAreaView style={styles.screen}>
+    // Top inset is already applied by the tab layout; adding it again left a
+    // blank band above the profile card.
+    <SafeAreaView style={styles.screen} edges={["left", "right"]}>
       <StatusBar style={isDark ? "light" : "dark"} backgroundColor={PAGE_BG} />
       <Animated.ScrollView
         {...bubbleScrollFade}
@@ -564,11 +654,6 @@ export default function ProfileScreen() {
         )}
         scrollEventThrottle={16}
       >
-        {/* Sun / moon: switches Bright <-> Night (asks first, then restarts). */}
-        <View style={styles.themeToggleRow}>
-          <ThemeToggleButton />
-        </View>
-
         <Animated.View
           style={[
             styles.profileHeader,
@@ -612,9 +697,17 @@ export default function ProfileScreen() {
           </Animated.View>
 
           <Animated.View style={{ opacity: avatarAnim, flex: 1 }}>
-            <Text style={styles.name} numberOfLines={1}>
-              {user?.name || "User"}
-            </Text>
+            <View style={styles.nameRow}>
+              <Text style={[styles.name, { flexShrink: 1 }]} numberOfLines={1}>
+                {user?.name || "User"}
+              </Text>
+              {proActive ? (
+                <View style={styles.proBadge} accessibilityLabel="Pro member">
+                  <Ionicons name="diamond" size={ms(11)} color="#FFFFFF" />
+                  <Text style={styles.proBadgeText}>PRO</Text>
+                </View>
+              ) : null}
+            </View>
             {/* One quiet line instead of three coloured pills; BMI moved into
                 the stats strip, where it reads as a number. */}
             {profileLine ? (
@@ -637,14 +730,25 @@ export default function ProfileScreen() {
 
         {/* Everything below fades in once, together — no per-row slide-ins. */}
         <Animated.View style={{ opacity: headerAnim }}>
-          <StatsStrip
-            stats={stats}
-            bmi={bmi}
-            bmiColor={bmiColor}
-            onPress={() => {
-              tapHaptic();
-              setStatsVisible(true);
-            }}
+          {/* The stats strip moved to the Report tab (Overall progress). */}
+
+          {/* Weight moved to the Report tab (WeightSummaryCard). */}
+
+          <ProCard active={proActive} />
+          <NotifBanner
+            user={user}
+            onBlocked={() =>
+              setNotificationDialog({
+                visible: true,
+                type: "denied",
+                title: "Notifications are blocked",
+                message:
+                  "Turn them on in your phone's settings to get workout, water and quiz reminders.",
+                primaryText: "Open Settings",
+                secondaryText: "Not now",
+                onPrimaryPress: () => Linking.openSettings(),
+              })
+            }
           />
 
           {MENU_SECTIONS.map((section) => (
@@ -659,8 +763,7 @@ export default function ProfileScreen() {
                       item.key === "water" && isPartnerMode(user?.gender)
                         ? {
                             ...item,
-                            subtitle:
-                              "Hydration reminders & track your partner's period cycle",
+                            subtitle: "Reminders & partner's cycle",
                           }
                         : item
                     }
@@ -725,9 +828,6 @@ export default function ProfileScreen() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.feedbackTitle}>Request a feature</Text>
-              <Text style={styles.feedbackSub}>
-                Tell us what you&apos;d like to see next
-              </Text>
             </View>
             <Ionicons name="chevron-forward" size={ms(16)} color={colors.textLight} />
           </TouchableOpacity>
@@ -942,9 +1042,20 @@ const styles = StyleSheet.create({
     marginHorizontal: ms(16),
     marginBottom: ms(8),
   },
+  nameRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  proBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    backgroundColor: colors.primary,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  proBadgeText: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(10.5), color: "#FFFFFF", letterSpacing: 0.6 },
   profileHeader: {
     alignItems: "center",
-    marginTop: ms(5),
+    marginTop: ms(14),
     flexDirection: "row",
     gap: ms(14),
     marginHorizontal: ms(16),
@@ -1182,6 +1293,75 @@ const statStyles = StyleSheet.create({
   chevron: { position: "absolute", right: ms(8) },
 });
 
+const proStyles = StyleSheet.create({
+  wrap: {
+    marginTop: ms(18),
+    marginHorizontal: ms(16),
+    borderRadius: 20,
+    shadowColor: "#FF6B35",
+    shadowOpacity: 0.28,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 6,
+  },
+  card: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: ms(12),
+    borderRadius: 20,
+    paddingVertical: ms(16),
+    paddingHorizontal: ms(16),
+    overflow: "hidden",
+  },
+  glow: {
+    position: "absolute",
+    right: -30,
+    top: -40,
+    width: ms(130),
+    height: ms(130),
+    borderRadius: ms(65),
+    backgroundColor: "rgba(255,255,255,0.14)",
+  },
+  icon: {
+    width: ms(42),
+    height: ms(42),
+    borderRadius: ms(14),
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  title: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(15.5), color: "#FFFFFF" },
+  sub: { fontFamily: "OpenSans_500Medium", fontSize: ms(11.5), color: "#FFF4EC", marginTop: ms(2), lineHeight: ms(15) },
+  cta: { backgroundColor: "#FFFFFF", borderRadius: 999, paddingHorizontal: ms(12), paddingVertical: ms(6) },
+  ctaText: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(12) },
+});
+
+const notifStyles = StyleSheet.create({
+  card: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: ms(12),
+    marginTop: ms(12),
+    marginHorizontal: ms(16),
+    paddingVertical: ms(12),
+    paddingHorizontal: ms(14),
+    borderRadius: 16,
+    backgroundColor: isDark ? "#3A1D1D" : "#FEF2F2",
+    borderWidth: 1,
+    borderColor: isDark ? "#7F1D1D" : "#FECACA",
+  },
+  icon: {
+    width: ms(36),
+    height: ms(36),
+    borderRadius: ms(10),
+    backgroundColor: isDark ? "#4C1D1D" : "#FEE2E2",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  title: { fontFamily: "OpenSans_700Bold", fontSize: ms(14), color: colors.text },
+  sub: { fontFamily: "OpenSans_500Medium", fontSize: ms(11.5), color: isDark ? "#FCA5A5" : "#B91C1C", marginTop: ms(1) },
+});
+
 const menuStyles = StyleSheet.create({
   row: {
     flexDirection: "row",
@@ -1212,11 +1392,13 @@ const menuStyles = StyleSheet.create({
     fontFamily: "OpenSans_500Medium",
     fontSize: ms(11),
     color: colors.textLight,
-    marginTop: ms(2),
     lineHeight: ms(15),
   },
   divider: {
     height: 0.5,
     backgroundColor: colors.grey,
   },
+  mascot: { width: ms(30), height: ms(30) },
+  subRow: { flexDirection: "row", alignItems: "center", gap: ms(4), marginTop: ms(2) },
+  subtitleGood: { color: "#10B981", fontFamily: "OpenSans_600SemiBold" },
 });

@@ -10,7 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { BannerAd, BannerAdSize } from "react-native-google-mobile-ads";
+import { BannerAd, BannerAdSize } from "../../ads/ProBannerAd";
 import { AD_UNIT_IDS } from "../../ads/Admobmanager.js";
 import { colors } from "../../constants/colors.js";
 import { scaling } from "../../constants/useScaling.js";

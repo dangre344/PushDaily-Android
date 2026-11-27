@@ -2,7 +2,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from "react-native";
-import { BannerAd, BannerAdSize } from "react-native-google-mobile-ads";
+import { BannerAd, BannerAdSize } from "../../ads/ProBannerAd";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AD_UNIT_IDS } from "../../ads/Admobmanager";
@@ -133,7 +133,7 @@ export default function WaterAndPeriodsScreen() {
         ) : null}
         {showPeriods && visited.period ? (
           <View style={[styles.pane, tab !== "period" && styles.hidden]}>
-            <PeriodPanel />
+            <PeriodPanel autoCare={params?.care === "1"} />
           </View>
         ) : null}
       </View>

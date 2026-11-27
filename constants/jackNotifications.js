@@ -330,7 +330,14 @@ export const openFromNotification = (data = {}) => {
       navigateWhenReady(() => router.push("/profile/water"));
       return true;
     case "period":
-      navigateWhenReady(() => router.push("/profile/water?tab=period"));
+      // "care" reminders open with the Do's & Don'ts sheet already showing.
+      navigateWhenReady(() =>
+        router.push(`/profile/water?tab=period${data?.care === "1" ? "&care=1" : ""}`),
+      );
+      return true;
+    case "pro_trial":
+      // Trial ending → Profile, where the Pro row links to the subscription.
+      openTab("Profile");
       return true;
     case "daily_update":
       navigateWhenReady(() => router.replace("/home"));

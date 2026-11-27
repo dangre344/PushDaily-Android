@@ -21,7 +21,10 @@ import Markdown from "react-native-markdown-display";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Toast } from "toastify-react-native";
 import { RewardedAdManager } from "../../ads/Admobmanager";
+import { openPro } from "../../constants/pro";
+import { PRO_SALES_OPEN } from "../../constants/proWaitlist";
 import { colors } from "../../constants/colors";
+import { recommendForMessage } from "../../constants/chatRecommendations";
 import { bodyParts } from "../../constants/Constants";
 import { Logger } from "../../constants/Logger";
 import { trackEvent } from "../../constants/mixpanel";
@@ -68,73 +71,12 @@ const PLAN_INTENT =
   /(plan|suggest|recommend|what)[^?]*\b(workout|train|training|exercise|session)\b|\bweekly plan\b|\bthis week\b|\bwhat should i (train|do)\b|\btoday'?s (workout|plan|session)\b/i;
 
 // ─── In-app workout recommendations ──────────────────────────────────────────
-// When a question is about a goal or body part, we follow Jack's explanation
-// with a real workout from the app instead of leaving it as theory.
-// `id` is the workoutId used by the existing level → workoutlisting flow.
-const WORKOUT_RECS = [
-  {
-    id: 7,
-    bodyPart: "HIIT",
-    icon: "flame",
-    match: /belly|tummy|love handles?|\b(lose|losing|reduce|reducing|shed|cut)\b[^.?!]{0,20}\b(weight|fat)\b|weight loss|fat loss|burn fat|get lean|slim down|\bcardio\b/i,
-    why: "HIIT burns a lot of calories in little time — perfect alongside a calorie deficit.",
-  },
-  {
-    id: 4,
-    bodyPart: "Chest",
-    icon: "body",
-    match: /\bchest\b|\bpecs?\b|push[- ]?ups?\b|\bbench press\b/i,
-    why: "Build your chest with these push-up based sessions.",
-  },
-  {
-    id: 5,
-    bodyPart: "Abs",
-    icon: "ellipse",
-    match: /\babs\b|\bcore\b|six[- ]?pack|\bplanks?\b|\bcrunch(es)?\b/i,
-    why: "Strengthen the core that reveals itself once body fat drops.",
-  },
-  {
-    id: 3,
-    bodyPart: "Arms",
-    icon: "barbell",
-    match: /\barms?\b|bicep|tricep|forearm/i,
-    why: "Target biceps and triceps with these arm sessions.",
-  },
-  {
-    id: 2,
-    bodyPart: "Back",
-    icon: "man",
-    match: /\bback\b|\bposture\b|\blats?\b|pull[- ]?ups?\b|\brows?\b/i,
-    why: "A strong back fixes posture and balances your pushing work.",
-  },
-  {
-    id: 1,
-    bodyPart: "Shoulder",
-    icon: "fitness",
-    match: /\bshoulders?\b|\bdelts?\b|\boverhead\b|\bpike\b/i,
-    why: "Build rounder, more stable shoulders.",
-  },
-  {
-    id: 6,
-    bodyPart: "Legs",
-    icon: "walk",
-    match: /\blegs?\b|squat|quad|hamstring|glute|thigh|calf|calves|lower body/i,
-    why: "Legs are half your body — training them boosts strength and metabolism.",
-  },
-  {
-    id: 9,
-    bodyPart: "Full Body",
-    icon: "accessibility",
-    match: /full body|whole body|beginner workout|get fit|start(ing)? out/i,
-    why: "A balanced full-body session is the best place to start.",
-  },
-];
-
-/** First workout whose keywords appear in the user's question (or null). */
-const recommendWorkout = (text) => {
-  const t = String(text || "");
-  return WORKOUT_RECS.find((r) => r.match.test(t)) || null;
-};
+// constants/chatRecommendations.js picks up to 3 real workouts (built-in plans,
+// Recover from Injury and Discover sessions) for what the user asked.
+// A message that clearly asks for a workout ("workout for my back pain") is
+// answered right here with Jack's line + the cards; anything else goes to the
+// AI first and the cards follow its answer.
+const WANTS_WORKOUT = /\b(workouts?|exercises?|routines?|sessions?|moves?|stretch(es)?|train(ing)?|plan)\b/i;
 
 // Push/Pull/Legs split used to suggest today's focus.
 const PPL_GROUPS = {
@@ -494,6 +436,27 @@ export default function TrainerChat() {
     const text = String(raw ?? input).trim();
     if (!text || busy) return;
 
+    // A specific need + a request for a workout ("back pain exercises", "5 min
+    // workout") → Jack answers here with matching workouts, no AI needed.
+    const recs = recommendForMessage(text, { level: user?.experience || "Beginner" });
+    if (recs && (WANTS_WORKOUT.test(text) || PLAN_INTENT.test(text))) {
+      setInput("");
+      setMessages((prev) => [{ id: newId("u"), role: "user", text, time: timeNow() }, ...prev]);
+      trackEvent("Trainer Message Sent", { message: text, length: text.length, isQuickQuestion: typeof raw === "string" });
+      trackEvent("Chat Recommendations Shown", {
+        question: text.slice(0, 200),
+        items: recs.items.map((i) => i.ref).join(","),
+        injury: recs.injury,
+        source: "local",
+      });
+      setThinking(true);
+      setTimeout(() => {
+        setThinking(false);
+        streamReply(recs.say, () => addRecCard(recs, text));
+      }, 450);
+      return;
+    }
+
     // "Plan my workout / what should I train?" → analyse this week's logs and
     // show body-part chips instead of asking the AI.
     if (PLAN_INTENT.test(text)) {
@@ -533,6 +496,28 @@ export default function TrainerChat() {
       }
     }
 
+    // Pro-only answer (diet) or free chat finished → a Pro card, not an error.
+    if (result?.status === "pro_required" || result?.status === "limit_pro") {
+      const diet = result.status === "pro_required";
+      trackEvent("Chat Pro Gate", { reason: diet ? "diet" : "limit" });
+      setThinking(false);
+      setMessages((prev) => [
+        {
+          id: newId("pro"),
+          role: "trainer",
+          kind: "pro",
+          reason: diet ? "diet" : "limit",
+          title: diet ? "Personal diet guidance" : "Unlimited chat",
+          text: diet
+            ? "Meal ideas from your cuisine, matched to your diet and cooking level, with portions sized for your goal. That's part of Pro."
+            : "You've used today's free chat. With Pro, ask Jack anything, any time — no limits, no ads.",
+          time: timeNow(),
+        },
+        ...prev,
+      ]);
+      return;
+    }
+
     const reply =
       result?.text || "Hmm, something went wrong. Please try again.";
 
@@ -543,28 +528,24 @@ export default function TrainerChat() {
       source: result?.source || "unknown", // "ai" | "rule" | "error" | ...
     });
 
-    // If the question was about a goal or body part, follow the explanation
-    // with a real workout from the app (only when the AI actually answered).
-    const rec = result?.source === "ai" ? recommendWorkout(text) : null;
+    // If the question was about a goal, body part or injury, follow the answer
+    // with real workouts from the app (not after an error message).
+    const rec = recs && result?.source !== "error" ? recs : null;
+    if (rec) {
+      trackEvent("Chat Recommendations Shown", {
+        question: text.slice(0, 200),
+        items: rec.items.map((i) => i.ref).join(","),
+        injury: rec.injury,
+        source: "after_ai",
+      });
+    }
 
     const thinkMs = 500 + Math.random() * 500;
     setTimeout(() => {
       setThinking(false);
       streamReply(
         reply,
-        rec
-          ? () =>
-              setMessages((prev) => [
-                {
-                  id: newId("rec"),
-                  role: "trainer",
-                  kind: "rec",
-                  rec,
-                  time: timeNow(),
-                },
-                ...prev,
-              ])
-          : undefined,
+        rec ? () => addRecCard(rec, text) : undefined,
       );
     }, thinkMs);
   };
@@ -763,6 +744,42 @@ export default function TrainerChat() {
     setLevelModalVisible(true);
   };
 
+  const addRecCard = (rec, question) =>
+    setMessages((prev) => [
+      { id: newId("rec"), role: "trainer", kind: "rec", rec, question, time: timeNow() },
+      ...prev,
+    ]);
+
+  // Opens a recommended workout: sessions and single-level plans go straight
+  // to the workout (Pro ones unlock at Start); multi-level plans ask the level.
+  const openRec = (it, question, position) => {
+    trackEvent("Chat Recommendation Opened", {
+      item: it.ref,
+      kind: it.kind,
+      pro: it.pro,
+      position,
+      question: String(question || "").slice(0, 200),
+    });
+    if (it.kind === "program") {
+      router.push({ pathname: "/discover/program", params: { key: it.plan.key } });
+      return;
+    }
+    if (it.kind !== "session" && it.levels > 1) {
+      onPickBodyPart({ id: it.plan.workoutId ?? it.plan.id, bodyPart: it.plan.bodyPart });
+      return;
+    }
+    router.push({
+      pathname: "/workouts/workoutlisting",
+      params: {
+        selectedBodyPart: JSON.stringify({
+          id: it.plan.workoutId ?? it.plan.id,
+          name: it.plan.bodyPart,
+          level: it.plan.level,
+        }),
+      },
+    });
+  };
+
   return (
     <SafeAreaView
       style={styles.screen}
@@ -845,54 +862,79 @@ export default function TrainerChat() {
           data={messages}
           keyExtractor={(m) => m.id}
           renderItem={({ item }) =>
-            item.kind === "rec" ? (
+            item.kind === "pro" ? (
+              // Pro upsell card (diet guidance / free chat used up).
               <View style={[styles.bubbleRow, styles.bubbleRowTrainer]}>
-                <Image
-                  source={TRAINER_AVATAR}
-                  style={styles.trainerAvatarSmall}
-                  contentFit="cover"
-                />
-                <View
-                  style={[
-                    styles.bubble,
-                    styles.bubbleTrainer,
-                    styles.recBubble,
-                  ]}
-                >
+                <Image source={TRAINER_AVATAR} style={styles.trainerAvatarSmall} contentFit="cover" />
+                <View style={[styles.bubble, styles.bubbleTrainer, styles.recBubble]}>
                   <View style={styles.recHead}>
                     <View style={styles.recIcon}>
-                      <Ionicons
-                        name={item.rec.icon}
-                        size={ms(16)}
-                        color={colors.primary}
-                      />
+                      <Ionicons name="diamond" size={ms(16)} color={colors.primary} />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.recEyebrow}>RECOMMENDED WORKOUT</Text>
-                      <Text style={styles.recTitle}>
-                        {item.rec.bodyPart} workout
-                      </Text>
+                      <Text style={styles.recEyebrow}>PUSH DAILY PRO</Text>
+                      <Text style={styles.recTitle}>{item.title}</Text>
                     </View>
                   </View>
-
-                  <Text style={styles.recWhy}>{item.rec.why}</Text>
-
+                  <Text style={styles.recWhy}>{item.text}</Text>
                   <TouchableOpacity
                     style={styles.recBtn}
                     activeOpacity={0.9}
                     onPress={() => {
-                      trackEvent("Chat Workout Recommendation", {
-                        bodyPart: item.rec.bodyPart,
-                      });
-                      onPickBodyPart({
-                        id: item.rec.id,
-                        bodyPart: item.rec.bodyPart,
-                      });
+                      trackEvent("Chat Pro Tapped", { reason: item.reason });
+                      openPro(router, `chat_${item.reason}`);
                     }}
                   >
-                    <Ionicons name="play" size={ms(15)} color="#FFFFFF" />
-                    <Text style={styles.recBtnText}>Start workout</Text>
+                    <Ionicons name="diamond" size={ms(15)} color="#FFFFFF" />
+                    <Text style={styles.recBtnText}>{PRO_SALES_OPEN ? "Unlock with Pro" : "Pre-register for Pro"}</Text>
                   </TouchableOpacity>
+                </View>
+              </View>
+            ) : item.kind === "rec" ? (
+              // Up to 3 workouts from the app for what the user asked.
+              <View style={[styles.bubbleRow, styles.bubbleRowTrainer]}>
+                <Image source={TRAINER_AVATAR} style={styles.trainerAvatarSmall} contentFit="cover" />
+                <View style={[styles.bubble, styles.bubbleTrainer, styles.recBubble]}>
+                  <Text style={styles.recEyebrow}>{item.rec.injury ? "GENTLE WORKOUTS FOR YOU" : "RECOMMENDED FOR YOU"}</Text>
+                  {(item.rec.items || []).map((it, i) => (
+                    <TouchableOpacity
+                      key={it.ref}
+                      style={[styles.recRow, i > 0 && styles.recRowNext]}
+                      activeOpacity={0.85}
+                      onPress={() => openRec(it, item.question, i + 1)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${it.title}. ${it.sub}`}
+                    >
+                      <View style={[styles.recThumb, it.portrait && styles.recThumbTall]}>
+                        <Image
+                          source={it.img}
+                          style={StyleSheet.absoluteFill}
+                          contentFit="cover"
+                          contentPosition={it.portrait ? "top" : "center"}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.recRowTitle} numberOfLines={1}>
+                          {it.title}
+                        </Text>
+                        <View style={styles.recMetaRow}>
+                          {it.kind === "recovery" ? (
+                            <Ionicons name="medkit" size={ms(11)} color="#059669" />
+                          ) : null}
+                          <Text style={styles.recRowSub} numberOfLines={1}>
+                            {it.sub}
+                          </Text>
+                        </View>
+                      </View>
+                      {it.pro ? (
+                        <View style={styles.recPro}>
+                          <Ionicons name="diamond" size={ms(10)} color="#FFFFFF" />
+                          <Text style={styles.recProText}>PRO</Text>
+                        </View>
+                      ) : null}
+                      <Ionicons name="chevron-forward" size={ms(16)} color={colors.textLight} />
+                    </TouchableOpacity>
+                  ))}
                 </View>
               </View>
             ) : item.kind === "picker" ? (
@@ -1469,9 +1511,33 @@ const styles = StyleSheet.create({
   // ── Recommended workout card (rendered as a trainer bubble) ──
   recBubble: {
     maxWidth: "88%",
+    width: "88%",
     paddingHorizontal: ms(12),
     paddingVertical: ms(12),
   },
+  recRow: { flexDirection: "row", alignItems: "center", gap: ms(10), marginTop: ms(10) },
+  recRowNext: { paddingTop: ms(10), borderTopWidth: 1, borderTopColor: colors.hairline },
+  recThumb: {
+    width: ms(64),
+    height: ms(40),
+    borderRadius: ms(9),
+    overflow: "hidden",
+    backgroundColor: colors.screen,
+  },
+  recThumbTall: { width: ms(40), height: ms(50) },
+  recRowTitle: { fontFamily: "OpenSans_700Bold", fontSize: ms(13), color: colors.text },
+  recMetaRow: { flexDirection: "row", alignItems: "center", gap: ms(4), marginTop: ms(1) },
+  recRowSub: { fontFamily: "OpenSans_500Medium", fontSize: ms(11), color: colors.textLight },
+  recPro: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: colors.primary,
+  },
+  recProText: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(9), color: "#FFFFFF" },
   recHead: {
     flexDirection: "row",
     alignItems: "center",

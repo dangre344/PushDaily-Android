@@ -1235,6 +1235,28 @@ export default {
       return json(ok ? { ok } : { ok, detail: lastSupabaseError });
     }
 
+    // Pro pre-registration (before the subscription is on sale). One row per
+    // Pro ID; re-registering updates it. Stores only: id, plan, first name, note.
+    if (body?.mode === "pro-waitlist") {
+      const e = body.entry || {};
+      const id = String(e.id || "").trim();
+      if (!/^(pd_[0-9a-f-]{36}|[A-Za-z0-9]{20,64})$/.test(id)) {
+        return json({ error: "bad_id" }, 400);
+      }
+      const s = (v, n = 60) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : null);
+      const joined = Date.parse(e.joined_at);
+      lastSupabaseError = null;
+      const ok = await supabaseUpsert(env, "pro_waitlist", {
+        id,
+        plan: e.plan === "monthly" ? "monthly" : "yearly",
+        name: s(e.name),
+        note: s(e.note, 300),
+        joined_at: Number.isFinite(joined) ? new Date(joined).toISOString() : new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      });
+      return json(ok ? { ok } : { ok, detail: lastSupabaseError });
+    }
+
     // Reads a photographed food label into structured JSON. The verdict is
     // computed client-side from fixed rules — this only transcribes.
     if (body?.mode === "analyze-label") {
@@ -1287,6 +1309,28 @@ export default {
     } else {
       const question = String(body?.question || "").slice(0, MAX_QUESTION_CHARS).trim();
       if (!question) return json({ error: "empty_question" }, 400);
+
+      // ── Pro gate (only for verified users) ──
+      // The app sends a Firebase ID token; we verify it ourselves, then ask
+      // RevenueCat whether that uid has the "pro" entitlement. Without a
+      // verified uid we can't know who's asking, so the app's own limits
+      // apply (or the request is refused when REQUIRE_AUTH is on).
+      const uid = await verifiedUid(request, env);
+      if (!uid && env.REQUIRE_AUTH === "1") return json({ error: "unauthorized" }, 401);
+      if (uid) {
+        const pro = await hasProEntitlement(env, uid);
+        if (!pro && isDietQuestion(question)) {
+          return json({ error: "pro_required", feature: "diet" }, 402);
+        }
+        // Daily caps: Free 5 (+3 per rewarded video, max 15). Pro: abuse cap.
+        const rewards = Math.max(0, Math.min(10, Number(body?.rewards) || 0));
+        const cap = pro ? PRO_DAILY_CAP : Math.min(FREE_DAILY + rewards * REWARD_GRANT, FREE_HARD_CAP);
+        const used = await bumpUsage(env, uid, "chat");
+        if (used !== null && used > cap) {
+          return json({ error: "limit", pro }, 402);
+        }
+      }
+
       systemText = SYSTEM_PROMPT;
       userText = profileLine ? `${profileLine}\n\nQuestion: ${question}` : question;
       maxTokens = 800;
@@ -1409,6 +1453,30 @@ function buildProfileLine(p) {
   if (p.goal) bits.push(`goal: ${p.goal}`);
   if (p.experience) bits.push(`level: ${p.experience}`);
   let line = bits.length ? `User profile — ${bits.join(", ")}.` : "";
+  // Body parts the user said are injured or painful (from the app's signup).
+  const inj = Array.isArray(p.injuries)
+    ? p.injuries.filter((x) => typeof x === "string").map((x) => x.slice(0, 20)).slice(0, 10)
+    : [];
+  if (inj.length) {
+    line += ` Injuries / pain: ${inj.join(", ")}. Avoid loading these areas, suggest safer alternatives and the app's recovery workouts, and recommend seeing a doctor or physio if pain persists.`;
+  }
+  // Food profile from the app's Pro form: shapes meal ideas and recipes.
+  const f = p.food && typeof p.food === "object" ? p.food : null;
+  if (f) {
+    const t = (v, n = 30) => (typeof v === "string" ? v.slice(0, n) : "");
+    const bits2 = [];
+    if (t(f.diet)) bits2.push(`diet: ${t(f.diet)}`);
+    if (t(f.cuisine)) bits2.push(`cuisine: ${t(f.cuisine)}`);
+    if (t(f.cooking)) bits2.push(`cooking skill: ${t(f.cooking)}`);
+    if (t(f.activity)) bits2.push(`daily activity: ${t(f.activity)}`);
+    if (Number.isFinite(f.mealsPerDay)) bits2.push(`${Math.min(6, Math.max(1, f.mealsPerDay))} meals/day`);
+    if (Number.isFinite(f.targetKg) && f.targetKg > 20 && f.targetKg < 300) bits2.push(`target weight ${f.targetKg}kg`);
+    const avoid = Array.isArray(f.avoid) ? f.avoid.map((x) => t(x, 20)).filter(Boolean).slice(0, 6) : [];
+    if (avoid.length) bits2.push(`avoids: ${avoid.join(", ")}`);
+    if (bits2.length) {
+      line += ` Food profile — ${bits2.join("; ")}. Suggest meals from this cuisine that fit this diet (never suggest avoided foods or anything against the diet), match recipes to the cooking skill (no-cook/ready options if they don't cook), and size portions for the goal.`;
+    }
+  }
   // Set by the app when a woman has done the Pregnancy / Post Pregnancy plan.
   const m = p.motherhood;
   const since = /^\d{4}-\d{2}-\d{2}$/.test(String(m?.lastDone || "")) ? ` (last on ${m.lastDone})` : "";
@@ -1439,4 +1507,143 @@ function json(obj, status = 200) {
     status,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Pro access: Firebase ID token → uid → RevenueCat entitlement → daily caps
+// ═════════════════════════════════════════════════════════════════════════════
+//   vars:    FIREBASE_PROJECT_ID (wrangler.toml)
+//   secrets: RC_SECRET_KEY (RevenueCat secret API key, sk_…)
+//   table:   ai_usage + function increment_ai_usage (see SETUP.md)
+
+const FREE_DAILY = 5;
+const REWARD_GRANT = 3;
+const FREE_HARD_CAP = 15;
+const PRO_DAILY_CAP = 150; // generous; only stops scripted abuse
+
+// Same rules as the app's constants/dietIntent.js — keep both in sync.
+const DIET_RES = [
+  /\b(diet|dieting|meal ?plan|meal prep|nutrition|nutritionist|macros?|micros?)\b/i,
+  /\b(what|which|how much|how many|best|good|healthy)\b.{0,30}\b(eat|eating|food|foods|breakfast|lunch|dinner|snack|snacks)\b/i,
+  /\b(eat|eating)\b.{0,25}\b(lose|gain|bulk|cut|before|after|for)\b/i,
+  /\b(recipe|recipes|protein (intake|shake|powder|food|rich)|calorie (deficit|surplus|intake)|daily calories)\b/i,
+  /\b(keto|intermittent fasting|vegan diet|veg diet|carbs?|sugar intake|cheat meal|supplements?|creatine|whey)\b/i,
+];
+function isDietQuestion(text) {
+  const t = String(text || "").slice(0, 500);
+  return DIET_RES.some((re) => re.test(t));
+}
+
+// ── Firebase ID token verification (RS256, Google's rotating public keys) ──
+const JWKS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
+let jwksCache = { keys: null, until: 0 };
+
+async function googleKeys() {
+  if (jwksCache.keys && Date.now() < jwksCache.until) return jwksCache.keys;
+  const res = await fetchWithTimeout(JWKS_URL, {}, 5000);
+  if (!res.ok) throw new Error(`jwks ${res.status}`);
+  const { keys } = await res.json();
+  const maxAge = Number(/max-age=(\d+)/.exec(res.headers.get("Cache-Control") || "")?.[1]) || 3600;
+  jwksCache = { keys, until: Date.now() + Math.min(maxAge, 21600) * 1000 };
+  return keys;
+}
+
+function b64urlToBytes(s) {
+  const b64 = s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4);
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+const b64urlJson = (s) => JSON.parse(new TextDecoder().decode(b64urlToBytes(s)));
+
+/** The uid from a valid "Authorization: Bearer <Firebase ID token>", else null. */
+async function verifiedUid(request, env) {
+  const project = env.FIREBASE_PROJECT_ID;
+  const m = /^Bearer\s+([\w-]+\.[\w-]+\.[\w-]+)$/.exec(request.headers.get("Authorization") || "");
+  if (!project || !m) return null;
+  try {
+    const [h, p, sig] = m[1].split(".");
+    const header = b64urlJson(h);
+    const claims = b64urlJson(p);
+    if (header.alg !== "RS256" || !header.kid) return null;
+    const now = Math.floor(Date.now() / 1000);
+    if (claims.aud !== project) return null;
+    if (claims.iss !== `https://securetoken.google.com/${project}`) return null;
+    if (!(claims.exp > now) || claims.iat > now + 300) return null;
+    if (typeof claims.sub !== "string" || !claims.sub || claims.sub.length > 128) return null;
+    const jwk = (await googleKeys()).find((k) => k.kid === header.kid);
+    if (!jwk) return null;
+    const key = await crypto.subtle.importKey(
+      "jwk",
+      jwk,
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      false,
+      ["verify"],
+    );
+    const ok = await crypto.subtle.verify(
+      "RSASSA-PKCS1-v1_5",
+      key,
+      b64urlToBytes(sig),
+      new TextEncoder().encode(`${h}.${p}`),
+    );
+    return ok ? claims.sub : null;
+  } catch (e) {
+    console.log(`[auth] token check failed: ${String(e)}`);
+    return null;
+  }
+}
+
+// ── RevenueCat: does this uid have an active "pro" entitlement? ──
+const proCache = new Map(); // uid → { pro, until }   (per isolate, 5 min)
+
+async function hasProEntitlement(env, uid) {
+  if (!env.RC_SECRET_KEY) return false;
+  const hit = proCache.get(uid);
+  if (hit && Date.now() < hit.until) return hit.pro;
+  try {
+    const res = await fetchWithTimeout(
+      `https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(uid)}`,
+      { headers: { Authorization: `Bearer ${env.RC_SECRET_KEY}`, Accept: "application/json" } },
+      5000,
+    );
+    if (!res.ok) throw new Error(`rc ${res.status}`);
+    const data = await res.json();
+    const ent = data?.subscriber?.entitlements?.pro;
+    const exp = ent?.expires_date ? Date.parse(ent.expires_date) : null;
+    const pro = !!ent && (exp === null || exp > Date.now());
+    proCache.set(uid, { pro, until: Date.now() + 5 * 60 * 1000 });
+    if (proCache.size > 5000) proCache.clear();
+    return pro;
+  } catch (e) {
+    console.log(`[rc] check failed: ${String(e)}`);
+    // RevenueCat unreachable: don't punish a possibly-paying user for a few minutes.
+    return hit ? hit.pro : false;
+  }
+}
+
+// ── Per-user daily usage counter (Supabase RPC; null = counting unavailable) ──
+async function bumpUsage(env, uid, kind) {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_KEY) return null;
+  try {
+    const res = await fetchWithTimeout(
+      `${env.SUPABASE_URL}/rest/v1/rpc/increment_ai_usage`,
+      {
+        method: "POST",
+        headers: { ...sbHeaders(env), "Content-Type": "application/json" },
+        body: JSON.stringify({ p_uid: uid, p_day: utcDateKey(), p_kind: kind }),
+      },
+      5000,
+    );
+    if (!res.ok) {
+      console.log(`[usage] rpc ${res.status}: ${await res.text()}`);
+      return null;
+    }
+    const n = Number(await res.json());
+    return Number.isFinite(n) ? n : null;
+  } catch (e) {
+    console.log(`[usage] failed: ${String(e)}`);
+    return null;
+  }
 }

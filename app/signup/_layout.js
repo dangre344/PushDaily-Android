@@ -9,7 +9,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { createUniqueId, daysArr } from "@/constants/utils.js";
 import { useEffect, useRef, useState } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
+import InjuryPicker from "../../components/signup/InjuryPicker.js";
 import { useTranslation } from "react-i18next";
 import { ScrollView, StyleSheet, View } from "react-native";
 
@@ -123,6 +124,9 @@ export default function Signup() {
 
     experience: yup.string().trim().required("Experience is required"),
 
+    // Body parts with an injury; ["none"] when there are none (the default).
+    injuries: yup.array().of(yup.string()).notRequired(),
+
     goal: yup.string().trim().required("Goal is required"),
 
     days: yup
@@ -168,6 +172,7 @@ export default function Signup() {
       weightLbs: user?.weightLbs || "",
 
       experience: user?.experience || "",
+      injuries: Array.isArray(user?.injuries) && user.injuries.length ? user.injuries : ["none"],
       goal: user?.goal || "",
       days: user?.days || [],
       time: user?.time || "",
@@ -180,7 +185,9 @@ export default function Signup() {
   const onSubmit = async (data) => {
     Logger.log("Form Data:", data);
 
-    const userId = createUniqueId();
+    // Editing keeps the same id: a new one on every edit broke anything keyed
+    // to the user (analytics identity, saved data).
+    const userId = isEditMode && user?._id ? user._id : createUniqueId();
 
     const userData = {
       ...data,
@@ -483,6 +490,18 @@ export default function Signup() {
           ]}
         />
       </View>
+
+      <Text style={[styles.stepTitle, styles.injuryTitle]}>Any injuries or pain?</Text>
+      <Text style={styles.stepSubtitle}>
+        {"We'll go easy on these areas and suggest recovery workouts. Tap all that apply."}
+      </Text>
+      <Controller
+        control={form.control}
+        name="injuries"
+        render={({ field: { value, onChange } }) => (
+          <InjuryPicker value={value} onChange={onChange} />
+        )}
+      />
     </View>
   );
 
@@ -770,6 +789,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.4,
     marginBottom: 4,
   },
+  injuryTitle: { fontSize: 20, marginTop: 26 },
   stepSubtitle: {
     fontSize: 13.5,
     fontFamily: "OpenSans_500Medium",

@@ -14,7 +14,7 @@ const ms = (n) => scaling().moderateScale(n);
  * Sun in Bright mode, moon in Night mode. Tapping asks to restart, then
  * switches (styles are built at start-up, so the app reloads to apply).
  */
-export default function ThemeToggleButton() {
+export default function ThemeToggleButton({ variant = "button" }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const next = isDark ? "light" : "dark";
@@ -27,13 +27,49 @@ export default function ThemeToggleButton() {
     setOpen(false);
   };
 
+  const ask = () => {
+    tapHaptic();
+    setOpen(true);
+  };
+
   return (
     <>
+      {variant === "row" ? (
+        // Profile card row: sun/moon puck, label, and a Light | Dark switch.
+        <View style={styles.row}>
+          <View style={[styles.puck, { backgroundColor: isDark ? "#2B2F4A" : "#FEF3C7" }]}>
+            <Ionicons name={isDark ? "moon" : "sunny"} size={ms(18)} color={isDark ? "#C4B8FF" : "#F59E0B"} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.rowLabel}>Appearance</Text>
+            <Text style={styles.rowSub}>{isDark ? "Dark · easy on the eyes at night" : "Light · bright and clear"}</Text>
+          </View>
+          <View style={styles.segment} accessibilityRole="radiogroup">
+            {[
+              { id: "light", icon: "sunny", color: "#F59E0B", label: "Light mode" },
+              { id: "dark", icon: "moon", color: "#8B7CF6", label: "Dark mode" },
+            ].map((o) => {
+              const active = (o.id === "dark") === isDark;
+              return (
+                <Pressable
+                  key={o.id}
+                  onPress={() => (active ? null : ask())}
+                  style={[styles.segBtn, active && styles.segBtnOn]}
+                  hitSlop={4}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: active }}
+                  accessibilityLabel={o.label}
+                >
+                  <Ionicons name={o.icon} size={ms(16)} color={active ? o.color : colors.textMuted} />
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
+      {variant === "row" ? null : (
       <Pressable
-        onPress={() => {
-          tapHaptic();
-          setOpen(true);
-        }}
+        onPress={ask}
         style={({ pressed }) => [styles.btn, pressed && { opacity: 0.8 }]}
         accessibilityRole="button"
         accessibilityLabel={isDark ? "Night mode on. Switch to bright mode" : "Bright mode on. Switch to night mode"}
@@ -45,6 +81,7 @@ export default function ThemeToggleButton() {
           color={isDark ? "#A99BFF" : "#F59E0B"}
         />
       </Pressable>
+      )}
 
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable style={styles.backdrop} onPress={() => !busy && setOpen(false)}>
@@ -86,6 +123,34 @@ export default function ThemeToggleButton() {
 }
 
 const styles = StyleSheet.create({
+  row: { flexDirection: "row", alignItems: "center", paddingHorizontal: ms(14), paddingVertical: ms(11) },
+  puck: {
+    width: ms(36),
+    height: ms(36),
+    borderRadius: ms(10),
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: ms(12),
+  },
+  rowLabel: { fontFamily: "OpenSans_500Medium", fontSize: ms(14), color: colors.text },
+  rowSub: { fontFamily: "OpenSans_500Medium", fontSize: ms(11), color: colors.textLight, marginTop: ms(2) },
+  segment: {
+    flexDirection: "row",
+    backgroundColor: colors.screen,
+    borderRadius: 999,
+    padding: 3,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+  },
+  segBtn: { width: ms(36), height: ms(30), borderRadius: 999, alignItems: "center", justifyContent: "center" },
+  segBtnOn: {
+    backgroundColor: colors.card,
+    shadowColor: "#000",
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 2,
+  },
   btn: {
     width: ms(40),
     height: ms(40),

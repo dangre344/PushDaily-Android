@@ -19,6 +19,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { RewardedAdManager } from "../../ads/Admobmanager";
+import { isProActive } from "../../constants/pro";
 import { colors } from "../../constants/colors";
 import { Logger } from "../../constants/Logger";
 import {
@@ -281,6 +282,7 @@ export default function FoodScanScreen() {
    * @return true when the scan may proceed.
    */
   const passesGate = async () => {
+    if (isProActive()) return true; // Pro: unlimited scans, no ads
     if (unlocked.current) return true; // already paid for this visit
 
     const mgr = RewardedAdManager.getInstance();

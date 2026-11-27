@@ -25,7 +25,13 @@ import {
   getTodaySessionCount,
   msUntilUtcReset,
 } from "../../constants/leaderboard";
-import { trackScreen } from "../../constants/mixpanel";
+import { trackEvent, trackScreen } from "../../constants/mixpanel";
+import {
+  DAILY_QUIZ_LIMIT,
+  getQuizSummary,
+  getRank,
+  QUESTIONS_PER_QUIZ,
+} from "../../constants/quizStore";
 import { useUser } from "../../constants/UserContext";
 import { scaling } from "../../constants/useScaling";
 
@@ -125,6 +131,8 @@ export default function EventScreen() {
   // Full name shown when a clipped leaderboard name is tapped.
   const [nameTip, setNameTip] = useState(null);
   const [resetIn, setResetIn] = useState(msUntilUtcReset());
+  // Daily quiz status for the card under the leaderboard.
+  const [quiz, setQuiz] = useState(null);
 
   // The board is global, so it rolls over at UTC midnight for everyone.
   useEffect(() => {
@@ -184,6 +192,9 @@ export default function EventScreen() {
 
       trackScreen("Event");
       let active = true;
+      getQuizSummary()
+        .then((s) => active && setQuiz(s))
+        .catch(() => {});
       getLeaderboard(user?._id, user?.name)
         .then((b) => {
           if (!active) return;
@@ -265,6 +276,11 @@ export default function EventScreen() {
     if (earned) router.push("/event/pushup");
   };
 
+  const openQuiz = () => {
+    trackEvent("Quiz Opened", { via: "event_card" });
+    router.push("/quiz/play");
+  };
+
   const handleShare = async () => {
     const best = board.me.best;
     const msg = best
@@ -297,13 +313,21 @@ export default function EventScreen() {
           ],
         }}
       >
+        {/* Slim header: title, your numbers in one small line, share. Keeps
+            the leaderboard and the quiz on screen without scrolling. */}
         <View style={styles.hero}>
           <View style={styles.heroRow}>
             <View style={{ flex: 1 }}>
               <Text style={styles.heroTitle}>Push-Up Challenge</Text>
-              <View style={styles.resetPill}>
-                <Ionicons name="time-outline" size={ms(12)} color={colors.textLight} />
-                <Text style={styles.resetText}>Resets in {resetLabel}</Text>
+              <View style={styles.statLine} accessibilityRole="text">
+                <Ionicons name="trophy" size={ms(12)} color="#F59E0B" />
+                <Text style={styles.statText} numberOfLines={1}>
+                  <Text style={styles.statValue}>{board.me.best}</Text> best today
+                  <Text style={styles.statDot}>  ·  </Text>
+                  <Text style={styles.statValue}>{board.me.rank ? `#${board.me.rank}` : "—"}</Text> rank
+                  <Text style={styles.statDot}>  ·  </Text>
+                  <Text style={styles.statValue}>{board.me.lifetime ?? 0}</Text> all-time
+                </Text>
               </View>
             </View>
             <TouchableOpacity
@@ -314,24 +338,6 @@ export default function EventScreen() {
             >
               <Ionicons name="share-social-outline" size={ms(18)} color={colors.primary} />
             </TouchableOpacity>
-          </View>
-
-          {/* Your numbers, side by side */}
-          <View style={styles.meCard}>
-            <View style={styles.meStat}>
-              <Text style={styles.meValue}>{board.me.best}</Text>
-              <Text style={styles.meLabel}>Best today</Text>
-            </View>
-            <View style={styles.meDivider} />
-            <View style={styles.meStat}>
-              <Text style={styles.meValue}>{board.me.rank ? `#${board.me.rank}` : "—"}</Text>
-              <Text style={styles.meLabel}>Rank</Text>
-            </View>
-            <View style={styles.meDivider} />
-            <View style={styles.meStat}>
-              <Text style={styles.meValue}>{board.me.lifetime ?? 0}</Text>
-              <Text style={styles.meLabel}>All-time</Text>
-            </View>
           </View>
         </View>
       </Animated.View>
@@ -353,7 +359,7 @@ export default function EventScreen() {
           <Text style={styles.sectionLabel}>Today&apos;s top 5</Text>
           <View style={styles.livePill}>
             <View style={styles.liveDot} />
-            <Text style={styles.liveText}>Live</Text>
+            <Text style={styles.liveText}>Live · resets in {resetLabel}</Text>
           </View>
         </View>
 
@@ -384,7 +390,23 @@ export default function EventScreen() {
                 ))}
             </View>
           )}
+
+          {/* Start lives in the leaderboard card: see who to beat, then go. */}
+          <View style={styles.cardFooter}>
+            {motivation ? (
+              <Text style={styles.tauntText} numberOfLines={1}>
+                {motivation}
+              </Text>
+            ) : null}
+            <TouchableOpacity style={styles.startBtn} activeOpacity={0.9} onPress={onStart}>
+              <Ionicons name="play" size={ms(18)} color="#FFFFFF" />
+              <Text style={styles.startText}>Start Push-Up</Text>
+            </TouchableOpacity>
+          </View>
         </View>
+
+        {/* ── Daily quiz: a second, lighter way to compete (XP + ranks). ── */}
+        <QuizCard quiz={quiz} resetLabel={resetLabel} onOpen={openQuiz} />
       </ScrollView>
 
       {/* Full name for a clipped leaderboard entry — fades out on its own. */}
@@ -412,44 +434,10 @@ export default function EventScreen() {
         </Animated.View>
       ) : null}
 
-      {/* Start button pinned above the tab bar */}
-      <Animated.View
-        style={[
-          styles.ctaWrap,
-          {
-            opacity: enter,
-            transform: [
-              {
-                translateY: enter.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [20, 0],
-                }),
-              },
-            ],
-          },
-        ]}
-      >
-        {motivation ? (
-          <Text style={styles.tauntText} numberOfLines={1}>
-            {motivation}
-          </Text>
-        ) : null}
-
-        <TouchableOpacity
-          style={styles.startBtn}
-          activeOpacity={0.9}
-          onPress={onStart}
-        >
-          <Ionicons name="play" size={ms(18)} color="#FFFFFF" />
-          <Text style={styles.startText}>Start Push-Up</Text>
-        </TouchableOpacity>
-      </Animated.View>
     </View>
   );
 }
 
-// Soft brand tint for hero cards (same as the home plan card).
-const TINT = colors.primarySoft;
 const TINT_BORDER = isDark ? "#4A2E20" : "#FFE0D3";
 
 const styles = StyleSheet.create({
@@ -459,39 +447,23 @@ const styles = StyleSheet.create({
   hero: {
     paddingTop: ms(12),
     paddingHorizontal: ms(16),
-    paddingBottom: ms(16),
-    borderBottomLeftRadius: ms(26),
-    borderBottomRightRadius: ms(26),
-    backgroundColor: TINT,
+    paddingBottom: ms(6),
   },
   heroRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: ms(10),
   },
-  heroMascot: { width: ms(54), height: ms(54), marginVertical: -ms(4) },
   heroTitle: {
     fontFamily: "OpenSans_800ExtraBold",
-    fontSize: ms(17),
+    fontSize: ms(18),
     color: colors.text,
     letterSpacing: -0.2,
   },
-  resetPill: {
-    alignSelf: "flex-start",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: ms(4),
-    marginTop: ms(2),
-    backgroundColor: "transparent",
-    borderRadius: 999,
-    paddingHorizontal: 0,
-    paddingVertical: 0,
-  },
-  resetText: {
-    fontFamily: "OpenSans_500Medium",
-    fontSize: ms(12),
-    color: colors.textLight,
-  },
+  statLine: { flexDirection: "row", alignItems: "center", gap: ms(5), marginTop: ms(2) },
+  statText: { flexShrink: 1, fontFamily: "OpenSans_500Medium", fontSize: ms(12), color: colors.textLight },
+  statValue: { fontFamily: "OpenSans_700Bold", color: colors.text },
+  statDot: { color: colors.dim },
   shareBtn: {
     width: ms(38),
     height: ms(38),
@@ -503,35 +475,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
 
-  meCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: colors.card,
-    borderRadius: ms(16),
-    paddingVertical: ms(10),
-    marginTop: ms(12),
-    borderWidth: 1,
-    borderColor: TINT_BORDER,
-  },
-  meStat: { flex: 1, alignItems: "center" },
-  meDivider: { width: 1, height: ms(28), backgroundColor: TINT_BORDER },
-  meValue: {
-    fontFamily: "OpenSans_700Bold",
-    fontSize: ms(19),
-    color: colors.text,
-  },
-  meLabel: {
-    fontFamily: "OpenSans_600SemiBold",
-    fontSize: ms(10.5),
-    color: colors.textLight,
-    marginTop: 1,
-  },
-
   // ── Body ──
   listContent: {
     paddingHorizontal: ms(16),
-    paddingTop: ms(16),
-    paddingBottom: ms(170),
+    paddingTop: ms(8),
+    paddingBottom: ms(110), // clears the floating tab bar
   },
   sectionHead: {
     flexDirection: "row",
@@ -593,7 +541,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     left: ms(28),
     right: ms(28),
-    bottom: ms(170),
+    bottom: ms(100), // just above the floating tab bar
     backgroundColor: "rgba(17,24,39,0.94)",
     borderRadius: ms(12),
     paddingVertical: ms(10),
@@ -699,23 +647,160 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginBottom: ms(8),
   },
+  cardFooter: {
+    marginTop: ms(14),
+    paddingTop: ms(14),
+    paddingHorizontal: ms(10),
+    borderTopWidth: 1,
+    borderTopColor: colors.hairline,
+  },
   startBtn: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: ms(8),
-    height: ms(54),
-    borderRadius: ms(18),
+    height: ms(50),
+    borderRadius: ms(16),
     backgroundColor: colors.primary,
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.35,
-    shadowRadius: 14,
-    elevation: 8,
   },
   startText: {
     fontFamily: "OpenSans_700Bold",
     fontSize: ms(16),
     color: "#FFFFFF",
   },
+});
+
+// ── Daily quiz card (under the leaderboard) ─────────────────────────────────
+const Q_BLUE = isDark ? "#60A5FA" : "#2563EB";
+const Q_SOFT = isDark ? "#14233A" : "#EFF6FF";
+const Q_LINE = isDark ? "#1E3A5F" : "#DBEAFE";
+
+function QuizCard({ quiz, resetLabel, onOpen }) {
+  const left = quiz ? quiz.remaining : DAILY_QUIZ_LIMIT;
+  const played = DAILY_QUIZ_LIMIT - left;
+  const done = !!quiz && left <= 0;
+  const rank = getRank(quiz?.totalXp || 0);
+
+  return (
+    <>
+      <View style={[styles.sectionHead, { marginTop: ms(20) }]}>
+        <Text style={styles.sectionLabel}>Daily fitness quiz</Text>
+        {quiz?.dayStreak > 0 ? <Text style={qStyles.streak}>🔥 {quiz.dayStreak}-day streak</Text> : null}
+      </View>
+      <TouchableOpacity
+        activeOpacity={0.9}
+        onPress={onOpen}
+        style={qStyles.card}
+        accessibilityRole="button"
+        accessibilityLabel={`Daily fitness quiz. ${done ? "Done for today." : `${left} rounds left today.`}`}
+      >
+        <View style={qStyles.row}>
+          <View style={qStyles.icon}>
+            <Ionicons name="bulb" size={ms(21)} color={Q_BLUE} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={qStyles.title}>Test your fitness IQ</Text>
+            <Text style={qStyles.sub} numberOfLines={1}>
+              {QUESTIONS_PER_QUIZ} quick questions · earn XP
+            </Text>
+          </View>
+          <View style={qStyles.rankPill}>
+            <Text style={qStyles.rankText}>
+              {rank.emoji} {rank.title}
+            </Text>
+          </View>
+        </View>
+
+        <View style={qStyles.footer}>
+          <View style={qStyles.dots}>
+            {Array.from({ length: DAILY_QUIZ_LIMIT }).map((_, i) => (
+              <View key={i} style={[qStyles.dot, i < played && qStyles.dotOn]}>
+                {i < played ? <Ionicons name="checkmark" size={ms(10)} color="#FFFFFF" /> : null}
+              </View>
+            ))}
+          </View>
+          <Text style={qStyles.status} numberOfLines={1}>
+            {done ? `Done · new in ${resetLabel}` : `${left} of ${DAILY_QUIZ_LIMIT} rounds left`}
+          </Text>
+          <View style={[qStyles.btn, done && qStyles.btnGhost]}>
+            <Text style={[qStyles.btnText, done && { color: Q_BLUE }]}>
+              {done ? "Score" : played > 0 ? "Next round" : "Play"}
+            </Text>
+            <Ionicons name="chevron-forward" size={ms(14)} color={done ? Q_BLUE : "#FFFFFF"} />
+          </View>
+        </View>
+      </TouchableOpacity>
+    </>
+  );
+}
+
+const qStyles = StyleSheet.create({
+  card: {
+    backgroundColor: Q_SOFT,
+    borderRadius: ms(18),
+    borderWidth: 1,
+    borderColor: Q_LINE,
+    padding: ms(13),
+  },
+  row: { flexDirection: "row", alignItems: "center", gap: ms(10) },
+  icon: {
+    width: ms(42),
+    height: ms(42),
+    borderRadius: ms(13),
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: Q_LINE,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  title: { fontFamily: "OpenSans_700Bold", fontSize: ms(15), color: colors.text },
+  sub: { fontFamily: "OpenSans_500Medium", fontSize: ms(12), color: colors.textLight, marginTop: 1 },
+  rankPill: {
+    alignSelf: "flex-start",
+    backgroundColor: colors.card,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: Q_LINE,
+    paddingHorizontal: ms(8),
+    paddingVertical: ms(2),
+  },
+  rankText: { fontFamily: "OpenSans_700Bold", fontSize: ms(10.5), color: colors.text },
+  footer: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: ms(8),
+    marginTop: ms(12),
+    backgroundColor: colors.card,
+    borderRadius: ms(12),
+    paddingVertical: ms(8),
+    paddingLeft: ms(10),
+    paddingRight: ms(8),
+    borderWidth: 1,
+    borderColor: Q_LINE,
+  },
+  dots: { flexDirection: "row", gap: 4 },
+  dot: {
+    width: ms(18),
+    height: ms(18),
+    borderRadius: ms(9),
+    borderWidth: 1.5,
+    borderColor: Q_LINE,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  dotOn: { backgroundColor: Q_BLUE, borderColor: Q_BLUE },
+  status: { flex: 1, fontFamily: "OpenSans_600SemiBold", fontSize: ms(12), color: colors.text },
+  btn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    backgroundColor: Q_BLUE,
+    borderRadius: 999,
+    paddingLeft: ms(13),
+    paddingRight: ms(9),
+    height: ms(32),
+  },
+  btnGhost: { backgroundColor: "transparent", borderWidth: 1, borderColor: Q_LINE },
+  btnText: { fontFamily: "OpenSans_700Bold", fontSize: ms(12.5), color: "#FFFFFF" },
+  streak: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(11.5), color: colors.textLight },
 });

@@ -33,6 +33,8 @@ import {
   getAllWorkouts,
   initDB,
 } from "../../offlinedb/workoutdb";
+import OverallProgressCard from "../../components/report/OverallProgressCard";
+import WeightSummaryCard from "../../components/weight/WeightSummaryCard";
 
 const scaleWidth = (n) => scaling().moderateScale(n);
 const scaleHeight = (n) => scaling().moderateScale(n);
@@ -222,6 +224,15 @@ const WorkoutCard = memo(function WorkoutCard({ item }) {
     </View>
   );
 });
+
+// Weight, after the calendar, the selected day and its workouts.
+function ProgressFooter() {
+  return (
+    <View style={styles.footer}>
+      <WeightSummaryCard />
+    </View>
+  );
+}
 
 export default function ProgressScreen() {
   const { t } = useTranslation();
@@ -448,7 +459,7 @@ export default function ProgressScreen() {
     () => (
       <>
         <View style={styles.header}>
-          <Text style={styles.screenTitle}>Attendance</Text>
+          <Text style={styles.screenTitle}>Report</Text>
           {monthDays > 0 ? (
             <View style={styles.monthChip}>
               <Text style={styles.monthChipText}>
@@ -458,8 +469,10 @@ export default function ProgressScreen() {
           ) : null}
         </View>
 
-        {/* Calendar first — it's what you interact with. The month name is
-            the only title it needs. */}
+        {/* Overall progress, kept to two short lines, then the calendar —
+            both visible without scrolling. Weight sits in the list footer. */}
+        <OverallProgressCard />
+        {/* The month name is the only title the calendar needs. */}
         <View style={styles.calendarCard}>
           <Calendar
             // Remount when jumping to another month from outside (a tap on the
@@ -640,6 +653,7 @@ export default function ProgressScreen() {
         )}
         stickySectionHeadersEnabled={false}
         ListHeaderComponent={HeaderContent}
+        ListFooterComponent={ProgressFooter}
         renderSectionHeader={({ section }) => (
           // Every group after the first gets clear space above it, so where one
           // body part ends and the next begins is obvious at a glance.
@@ -723,6 +737,10 @@ const styles = StyleSheet.create({
     fontFamily: "OpenSans_800ExtraBold",
     fontSize: scaling().moderateScale(18),
     color: colors.text,
+  },
+
+  footer: {
+    marginTop: scaleHeight(18),
   },
 
   calendarCard: {

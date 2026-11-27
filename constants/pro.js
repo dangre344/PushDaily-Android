@@ -1,0 +1,388 @@
+import { Platform } from "react-native";
+
+import { Logger } from "./Logger";
+
+// ─── Push Daily Pro (RevenueCat) ────────────────────────────────────────────
+// RevenueCat is the source of truth: it checks receipts with Google / Apple,
+// so the app has no backend of its own for this. The result is cached on the
+// phone so Pro works offline and shows instantly on launch.
+//
+// Keys come from .env (EXPO_PUBLIC_RC_ANDROID_KEY / EXPO_PUBLIC_RC_IOS_KEY).
+// These are RevenueCat's PUBLIC SDK keys, designed to ship in apps — they can
+// only read/purchase for the current user. The SECRET key must never be here.
+//
+// Every call is defensive: with no key (or on a build without the native
+// module) Pro is simply "not available" and nothing crashes.
+
+export const ENTITLEMENT = "pro";
+const CACHE_KEY = "pro_status_v1";
+
+const API_KEY = Platform.select({
+  android: process.env.EXPO_PUBLIC_RC_ANDROID_KEY,
+  ios: process.env.EXPO_PUBLIC_RC_IOS_KEY,
+});
+
+let Purchases = null;
+try {
+  Purchases = require("react-native-purchases").default;
+} catch {
+  Purchases = null;
+}
+
+const storage = () => {
+  try {
+    return require("expo-sqlite/kv-store").default;
+  } catch {
+    return null;
+  }
+};
+
+// ── Cached status ───────────────────────────────────────────────────────────
+// { active, expires (ms|null), product } — read synchronously.
+const readCache = () => {
+  try {
+    const raw = storage()?.getItemSync(CACHE_KEY);
+    const v = raw ? JSON.parse(raw) : null;
+    if (!v || typeof v.active !== "boolean") return { active: false };
+    // A cached subscription past its expiry no longer counts offline.
+    if (v.active && v.expires && v.expires < Date.now()) return { ...v, active: false };
+    return v;
+  } catch {
+    return { active: false };
+  }
+};
+
+let status = readCache();
+const listeners = new Set();
+
+// One reminder 24 h before a free trial turns into a paid plan (Google
+// recommends it; it prevents surprise charges and refund requests).
+const TRIAL_REMINDER = "pro_trial";
+let reminderFor = null;
+function syncTrialReminder(s) {
+  try {
+    const { cancelJack, scheduleJack } = require("./jackNotifications");
+    const when = s.active && s.trial && s.willRenew && s.expires ? s.expires - 24 * 3600000 : null;
+    const tag = when && when > Date.now() + 60000 ? String(when) : null;
+    if (tag === reminderFor) return;
+    reminderFor = tag;
+    cancelJack(TRIAL_REMINDER).catch?.(() => {});
+    if (!tag) return;
+    scheduleJack({
+      type: TRIAL_REMINDER,
+      channel: "general",
+      title: "Your Pro trial ends tomorrow",
+      body: "You'll be charged then. Keep Pro, or cancel anytime in Google Play before it ends.",
+      jack: "hi",
+      when: { kind: "date", date: new Date(when) },
+    }).catch?.(() => {});
+  } catch (e) {
+    Logger.log("[Pro] trial reminder failed:", String(e));
+  }
+}
+
+const setStatus = (next) => {
+  status = next;
+  syncTrialReminder(next);
+  try {
+    storage()?.setItemSync(CACHE_KEY, JSON.stringify(next));
+  } catch {}
+  listeners.forEach((fn) => {
+    try {
+      fn(next);
+    } catch {}
+  });
+};
+
+export const isProActive = () => !!status.active;
+export const getProStatus = () => status;
+export const onProChange = (fn) => {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+};
+
+const fromCustomerInfo = (info) => {
+  const ent = info?.entitlements?.active?.[ENTITLEMENT];
+  const any = info?.entitlements?.all?.[ENTITLEMENT];
+  if (ent) {
+    return {
+      active: true,
+      expires: ent.expirationDate ? new Date(ent.expirationDate).getTime() : null,
+      product: ent.productIdentifier || null,
+      willRenew: !!ent.willRenew, // false = cancelled, Pro until `expires`
+      billingIssue: !!ent.billingIssueDetectedAt, // grace period: payment failed
+      trial: ent.periodType === "TRIAL",
+      wasPro: true,
+    };
+  }
+  // Not active now — remember if they had Pro before (win-back offer).
+  return { active: false, wasPro: !!any || !!status?.wasPro, lapsedAt: any?.expirationDate || null };
+};
+
+/**
+ * What the app should tell the user about their subscription, or null.
+ *   { kind: "billing" }            → payment failed, update it in Play
+ *   { kind: "ending", until }      → cancelled, Pro until `until`
+ *   { kind: "lapsed" }             → had Pro, now expired (win-back)
+ */
+export function subscriptionNotice() {
+  if (status.active && status.billingIssue) return { kind: "billing" };
+  if (status.active && status.willRenew === false && status.expires) {
+    return { kind: "ending", until: status.expires, trial: status.trial };
+  }
+  if (!status.active && status.wasPro) return { kind: "lapsed" };
+  return null;
+}
+
+// ── Setup ──────────────────────────────────────────────────────────────────
+let configured = false;
+
+/** Whether purchases can work on this build (key + native module present). */
+export const purchasesAvailable = () => !!(Purchases && API_KEY);
+
+/**
+ * Call once at start-up. The RevenueCat customer is the user's PRO ID (a
+ * random UUID made by the Pro form — see proProfile.js), never the app's
+ * guessable user id. Before the form exists RevenueCat uses an anonymous id;
+ * linkProId() later merges it. On a fresh install with no Pro ID yet, a quiet
+ * restore picks up a subscription already owned by this Google account.
+ * Never throws.
+ */
+export async function initPurchases() {
+  if (!purchasesAvailable()) return false;
+  try {
+    // The customer is the verified Firebase uid (the Worker checks Pro for
+    // the same uid). Falls back to the Pro ID, then to RevenueCat's own
+    // anonymous id, if sign-in isn't available.
+    const uid = await require("./auth").ensureSignedIn();
+    const proId = uid || require("./proProfile").getProId();
+    if (!configured) {
+      Purchases.configure({ apiKey: API_KEY, appUserID: proId || undefined });
+      Purchases.addCustomerInfoUpdateListener((info) => setStatus(fromCustomerInfo(info)));
+      configured = true;
+    }
+    await refreshPro();
+    // Once per install: a reinstalled app has a new id but the Google Play
+    // subscription is still there — restore moves it to this id.
+    if (!status.active && !restoredOnce()) {
+      markRestored();
+      try {
+        const info = await Purchases.restorePurchases();
+        setStatus(fromCustomerInfo(info));
+      } catch {}
+    }
+    return true;
+  } catch (e) {
+    Logger.log("[Pro] init failed:", String(e));
+    return false;
+  }
+}
+
+const RESTORED_KEY = "pro_auto_restored_v1";
+const restoredOnce = () => {
+  try {
+    return storage()?.getItemSync(RESTORED_KEY) === "1";
+  } catch {
+    return true;
+  }
+};
+const markRestored = () => {
+  try {
+    storage()?.setItemSync(RESTORED_KEY, "1");
+  } catch {}
+};
+
+/** Makes the Pro ID the RevenueCat customer (merging any anonymous purchase). */
+export async function linkProId(proId) {
+  if (!configured || !proId) return;
+  try {
+    const { customerInfo } = await Purchases.logIn(String(proId));
+    setStatus(fromCustomerInfo(customerInfo));
+  } catch (e) {
+    Logger.log("[Pro] logIn failed:", String(e));
+  }
+}
+
+/** Opens Pro: the short form first (once), then the plans. */
+export const openPro = (router, source = "unknown") => {
+  const { hasProProfile } = require("./proProfile");
+  router.push({
+    pathname: hasProProfile() ? "/pro/paywall" : "/pro/setup",
+    params: { source },
+  });
+};
+
+/** Re-reads the entitlement from RevenueCat. Keeps the cache if offline. */
+export async function refreshPro() {
+  if (!configured) return status;
+  try {
+    const info = await Purchases.getCustomerInfo();
+    setStatus(fromCustomerInfo(info));
+  } catch (e) {
+    Logger.log("[Pro] refresh failed (keeping cache):", String(e));
+  }
+  return status;
+}
+
+// ── Plans ──────────────────────────────────────────────────────────────────
+
+const monthsIn = (period) => {
+  // ISO-8601 periods from the stores: P1M, P3M, P6M, P1Y, P1W
+  const m = /^P(\d+)([WMY])$/.exec(String(period || ""));
+  if (!m) return null;
+  const n = Number(m[1]);
+  return m[2] === "Y" ? n * 12 : m[2] === "M" ? n : n / 4.345;
+};
+
+/**
+ * The current offering as plain plan objects, best value first:
+ * { id, pkg, title, price, priceNumber, perMonth, months, trialDays, savePct }
+ */
+// ── Offers: which RevenueCat offering this user sees ───────────────────────
+// Dashboard offerings (all optional except "default"):
+//   welcome  — first paywall visit only, for WELCOME_MINUTES (a real price
+//              that really ends: after the window the default price shows)
+//   winback  — users whose Pro expired
+//   current  — whatever is marked current in RevenueCat (e.g. a festive sale)
+// Offering metadata (RevenueCat → Offering → Metadata, JSON), all optional:
+//   { "banner": "Diwali Sale", "badge": "40% OFF", "ends_at": "2026-11-30T23:59:00+05:30" }
+export const WELCOME_MINUTES = 60;
+const FIRST_SEEN_KEY = "paywall_first_seen_v1";
+
+const firstPaywallSeen = () => {
+  try {
+    let t = Number(storage()?.getItemSync(FIRST_SEEN_KEY));
+    if (!Number.isFinite(t) || t <= 0) {
+      t = Date.now();
+      storage()?.setItemSync(FIRST_SEEN_KEY, String(t));
+    }
+    return t;
+  } catch {
+    return Date.now();
+  }
+};
+
+const chooseOffering = (offerings) => {
+  const all = offerings?.all || {};
+  if (status.wasPro && !status.active && all.winback) return { offering: all.winback, reason: "winback", endsAt: null };
+  const welcomeEnds = firstPaywallSeen() + WELCOME_MINUTES * 60000;
+  if (all.welcome && Date.now() < welcomeEnds) return { offering: all.welcome, reason: "welcome", endsAt: welcomeEnds };
+  return { offering: offerings?.current, reason: "default", endsAt: null };
+};
+
+/** Offer info for the paywall: { reason, banner, badge, endsAt (ms) } */
+export let currentOffer = { reason: "default", banner: null, badge: null, endsAt: null };
+
+export async function getPlans() {
+  if (!configured) return [];
+  try {
+    const offerings = await Purchases.getOfferings();
+    const chosen = chooseOffering(offerings);
+    const meta = chosen.offering?.metadata || {};
+    const metaEnds = meta.ends_at ? Date.parse(meta.ends_at) : null;
+    // A deadline is shown only if it's real and still in the future.
+    const endsAt = chosen.endsAt || (Number.isFinite(metaEnds) && metaEnds > Date.now() ? metaEnds : null);
+    currentOffer = {
+      reason: chosen.reason,
+      banner:
+        typeof meta.banner === "string"
+          ? meta.banner.slice(0, 40)
+          : chosen.reason === "welcome"
+            ? "Welcome offer"
+            : chosen.reason === "winback"
+              ? "Welcome back offer"
+              : null,
+      badge: typeof meta.badge === "string" ? meta.badge.slice(0, 16) : null,
+      endsAt,
+    };
+    const pkgs = chosen.offering?.availablePackages || [];
+    const plans = pkgs
+      .map((pkg) => {
+        const p = pkg.product || {};
+        const months = monthsIn(p.subscriptionPeriod) || (pkg.packageType === "ANNUAL" ? 12 : 1);
+        const free = p.defaultOption?.freePhase || (p.introPrice?.price === 0 ? p.introPrice : null);
+        const trialDays = free?.billingPeriod?.unit === "DAY"
+          ? free.billingPeriod.value
+          : free?.billingPeriod?.unit === "WEEK"
+            ? free.billingPeriod.value * 7
+            : free?.periodNumberOfUnits && free?.periodUnit === "DAY"
+              ? free.periodNumberOfUnits
+              : 0;
+        // A discounted first period from a Play offer (welcome / festive /
+        // win-back), e.g. "₹89 for the first month".
+        const intro = p.defaultOption?.introPhase;
+        const introPrice = intro?.price?.formatted || null;
+        const introCycles = intro?.billingCycleCount || 1;
+        const introUnit = intro?.billingPeriod?.unit; // DAY | WEEK | MONTH | YEAR
+        const introValue = (intro?.billingPeriod?.value || 1) * introCycles;
+        return {
+          id: pkg.identifier,
+          pkg,
+          title: months >= 12 ? "Yearly" : months >= 6 ? "6 months" : months >= 3 ? "3 months" : "Monthly",
+          price: p.priceString,
+          priceNumber: Number(p.price) || 0,
+          currency: p.currencyCode,
+          months,
+          perMonthNumber: months ? (Number(p.price) || 0) / months : null,
+          trialDays,
+          introPrice,
+          introLabel: introPrice
+            ? `${introPrice} for the first ${introValue > 1 ? `${introValue} ` : ""}${String(introUnit || "MONTH").toLowerCase()}${introValue > 1 ? "s" : ""}`
+            : null,
+        };
+      })
+      .filter((x) => x.price);
+    const monthly = plans.find((x) => x.months === 1);
+    for (const plan of plans) {
+      plan.savePct =
+        monthly && plan.months > 1 && monthly.priceNumber
+          ? Math.round((1 - plan.perMonthNumber / monthly.priceNumber) * 100)
+          : 0;
+    }
+    return plans.sort((a, b) => b.months - a.months);
+  } catch (e) {
+    Logger.log("[Pro] offerings failed:", String(e));
+    return [];
+  }
+}
+
+/**
+ * Buys a plan. Returns { ok: true } | { cancelled: true } | { error: string }.
+ */
+export async function purchasePlan(plan) {
+  if (!configured || !plan?.pkg) return { error: "Purchases are not available right now." };
+  try {
+    const { customerInfo } = await Purchases.purchasePackage(plan.pkg);
+    setStatus(fromCustomerInfo(customerInfo));
+    return status.active ? { ok: true } : { pending: true };
+  } catch (e) {
+    if (e?.userCancelled) return { cancelled: true };
+    // Payment pending (e.g. UPI awaiting approval): Pro arrives via the listener.
+    if (String(e?.code) === "PAYMENT_PENDING_ERROR" || /pending/i.test(String(e?.message))) {
+      return { pending: true };
+    }
+    Logger.log("[Pro] purchase failed:", String(e?.message || e));
+    return { error: "The purchase couldn't be completed. You have not been charged." };
+  }
+}
+
+/** Restores purchases made with this store account. */
+export async function restorePro() {
+  if (!configured) return { error: "Purchases are not available right now." };
+  try {
+    const info = await Purchases.restorePurchases();
+    setStatus(fromCustomerInfo(info));
+    return { ok: true, active: status.active };
+  } catch (e) {
+    Logger.log("[Pro] restore failed:", String(e));
+    return { error: "Couldn't restore right now. Check your connection and try again." };
+  }
+}
+
+/** Store page where the user manages / cancels the subscription. */
+export const manageSubscriptionUrl = () =>
+  Platform.OS === "ios"
+    ? "https://apps.apple.com/account/subscriptions"
+    : `https://play.google.com/store/account/subscriptions?package=com.pushdaily.homeworkout.fit${
+        status.product ? `&sku=${encodeURIComponent(String(status.product).split(":")[0])}` : ""
+      }`;

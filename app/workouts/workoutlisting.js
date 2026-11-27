@@ -6,7 +6,6 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Animated,
-  Easing,
   Image,
   Modal,
   Pressable,
@@ -16,205 +15,47 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { BannerAd, BannerAdSize } from "react-native-google-mobile-ads";
+import { BannerAd, BannerAdSize } from "../../ads/ProBannerAd";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AD_UNIT_IDS } from "../../ads/Admobmanager.js";
 import { Button } from "../../components/ui/Button.js";
 import IconWithText from "../../components/ui/IconWithText";
-import { sayFromJack } from "../../constants/bubbleMessage";
 import { colors, isDark } from "../../constants/colors";
 import { workoutListGlobal } from "../../constants/Constants.js";
+import { findPlan } from "../../constants/customWorkouts";
+import { trackEvent } from "../../constants/mixpanel";
+import { hasAccess, unlockTarget, spendPassFor } from "../../constants/proAccess";
+import ProUnlockSheet from "../../components/pro/ProUnlockSheet";
+import { workoutType } from "../../constants/workoutType";
 import { Logger } from "../../constants/Logger.js";
 import { scaling } from "../../constants/useScaling.js";
-import { EXPRESSION_IMAGES } from "../../constants/widgetPromo";
 
 const { scaleHeight, scaleWidth, moderateScale } = scaling();
 
-// Rotating nudges above the Start button — the last push past procrastination.
-// Jack's expression changes with each line.
-const MOTIVATIONS = [
-  { text: "Let's go — your body is ready 💪", expression: "dumbbell" },
-  { text: "Staring won't burn calories. Tap Start 😏", expression: "wink" },
-  { text: "Come on, let's defeat procrastination 🚀", expression: "flex" },
-  { text: "Still thinking? I'm already sweating 🤔", expression: "think" },
-  { text: "Future you is already saying thank you 🙌", expression: "cheer" },
-  { text: "The hardest part is pressing Start 👇", expression: "hi" },
-];
-
-// Warm lines for moms on the Pregnancy and Post Pregnancy plans.
-const MOM_MOTIVATIONS = {
-  Pregnancy: [
-    { text: "Strong mama, healthy baby — let's move gently 🤰", expression: "cheer" },
-    { text: "Every breath you take here is for two 💗", expression: "hi" },
-    { text: "You're growing a whole human. You've got this 🌸", expression: "flex" },
-    { text: "A few gentle minutes now, an easier delivery later 🙌", expression: "dumbbell" },
-    { text: "Listen to your body — slow is perfect today 🌿", expression: "think" },
-  ],
-  "Post Pregnancy": [
-    { text: "You did something amazing. Now a little time for you 💗", expression: "cheer" },
-    { text: "Rebuild slowly, mama — every rep counts 🌸", expression: "flex" },
-    { text: "A stronger you is a happier you for your baby 👶", expression: "hi" },
-    { text: "Small steps, big comeback. Let's begin 🙌", expression: "dumbbell" },
-    { text: "Be proud of your body — it made a miracle ✨", expression: "wink" },
-  ],
-};
-const MOM_HELLO = {
-  Pregnancy: "Hi mama! A gentle workout for you and baby 🤰💗",
-  "Post Pregnancy": "Welcome back, mama! Let's rebuild your strength 💗",
-};
-
-// Long enough to actually read a two-line bubble, then a short breather.
-const MOTIVATION_MS = 6500; // time each line stays on screen
-const MOTIVATION_GAP_MS = 350; // empty beat between lines
-
 /**
- * Jack's rotating nudge + the pulsing Start button. Its own component so the
- * line changing every few seconds re-renders only this, not the whole screen
- * and its list (which caused hitches mid-scroll).
+ * The pulsing Start button. Its own component so the pulse never re-renders
+ * the screen and its list.
  */
-function CoachStart({ label, onStart, bodyPart }) {
-  const lines = MOM_MOTIVATIONS[bodyPart] || MOTIVATIONS;
-  const [motivationIndex, setMotivationIndex] = useState(0);
-  const motivationOpacity = useRef(new Animated.Value(0)).current;
-  const motivationY = useRef(new Animated.Value(8)).current;
+function StartButton({ label, onStart }) {
   const startPulse = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
-    let cancelled = false;
-
-    const showNext = () => {
-      // Fade + slide the current line in, hold, then take it back out.
-      Animated.parallel([
-        Animated.timing(motivationOpacity, {
-          toValue: 1,
-          duration: 450,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-        Animated.timing(motivationY, {
-          toValue: 0,
-          duration: 450,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-      ]).start(() => {
-        setTimeout(() => {
-          if (cancelled) return;
-          Animated.parallel([
-            Animated.timing(motivationOpacity, {
-              toValue: 0,
-              duration: 350,
-              easing: Easing.in(Easing.quad),
-              useNativeDriver: true,
-            }),
-            Animated.timing(motivationY, {
-              toValue: -8,
-              duration: 350,
-              easing: Easing.in(Easing.quad),
-              useNativeDriver: true,
-            }),
-          ]).start(() => {
-            if (cancelled) return;
-            motivationY.setValue(8);
-            setMotivationIndex((i) => (i + 1) % lines.length);
-            setTimeout(() => !cancelled && showNext(), MOTIVATION_GAP_MS);
-          });
-        }, MOTIVATION_MS);
-      });
-    };
-
-    showNext();
-
-    // Jack nudges from the floating bubble once the list has settled.
-    const hello = setTimeout(
-      () => sayFromJack(MOM_HELLO[bodyPart] || "Let's go — time to start this workout 💪", 7000),
-      900,
-    );
-
     // Gentle breathing pulse on the button so it reads as "tap me".
     const pulse = Animated.loop(
       Animated.sequence([
-        Animated.timing(startPulse, {
-          toValue: 1.035,
-          duration: 900,
-          useNativeDriver: true,
-        }),
-        Animated.timing(startPulse, {
-          toValue: 1,
-          duration: 900,
-          useNativeDriver: true,
-        }),
+        Animated.timing(startPulse, { toValue: 1.035, duration: 900, useNativeDriver: true }),
+        Animated.timing(startPulse, { toValue: 1, duration: 900, useNativeDriver: true }),
       ]),
     );
     pulse.start();
-
-    return () => {
-      cancelled = true;
-      clearTimeout(hello);
-      pulse.stop();
-      motivationOpacity.stopAnimation();
-      motivationY.stopAnimation();
-    };
-  }, []);
+    return () => pulse.stop();
+  }, [startPulse]);
 
   return (
-    <>
-      {/* Jack + a speech bubble, nudging towards Start. */}
-      <View style={styles.coachRow}>
-        {/* Jack dims and settles while the line swaps, and the new pose
-              cross-dissolves in, so the change never pops. */}
-        <Animated.View
-          style={{
-            opacity: motivationOpacity.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0.45, 1],
-            }),
-            transform: [
-              {
-                translateY: startPulse.interpolate({
-                  inputRange: [1, 1.035],
-                  outputRange: [0, -3],
-                }),
-              },
-              {
-                scale: motivationOpacity.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [0.92, 1],
-                }),
-              },
-            ],
-          }}
-        >
-          <ExpoImage
-            source={EXPRESSION_IMAGES[lines[motivationIndex % lines.length].expression]}
-            style={styles.coachMascot}
-            contentFit="contain"
-            transition={{ duration: 420, effect: "cross-dissolve" }}
-          />
-        </Animated.View>
-
-        <View style={styles.coachBubble}>
-          <View style={styles.coachTail} />
-          <Animated.Text
-            style={[
-              styles.motivationText,
-              {
-                opacity: motivationOpacity,
-                transform: [{ translateY: motivationY }],
-              },
-            ]}
-            numberOfLines={2}
-          >
-            {lines[motivationIndex % lines.length].text}
-          </Animated.Text>
-        </View>
-      </View>
-
-      <Animated.View style={{ transform: [{ scale: startPulse }] }}>
-        <Button title={label} style={styles.startButton} onPress={onStart} />
-      </Animated.View>
-    </>
+    <Animated.View style={{ transform: [{ scale: startPulse }] }}>
+      <Button title={label} style={styles.startButton} onPress={onStart} />
+    </Animated.View>
   );
 }
 
@@ -224,6 +65,7 @@ export default function WorkoutListingScreen({ route }) {
   const { t } = useTranslation();
 
   const [previewImage, setPreviewImage] = useState(null);
+  const [unlockFor, setUnlockFor] = useState(null);
   const [previewTitle, setPreviewTitle] = useState("");
 
   const imagePreviewOpacity = useRef(new Animated.Value(0)).current;
@@ -231,7 +73,7 @@ export default function WorkoutListingScreen({ route }) {
 
   const scrollY = useRef(new Animated.Value(0)).current;
 
-  const { selectedBodyPart } = useLocalSearchParams();
+  const { selectedBodyPart, focus } = useLocalSearchParams();
   // The param can arrive from a deep link, so it may not be valid JSON; a null
   // here lands on the "Workout not found" state below.
   let bodyPartObj = null;
@@ -247,12 +89,21 @@ export default function WorkoutListingScreen({ route }) {
   const HEADER_MIN_HEIGHT = moderateScale(96);
   const HEADER_SCROLL_DISTANCE = HEADER_MAX_HEIGHT - HEADER_MIN_HEIGHT;
 
-  const workouts = workoutListGlobal.find(
-    (item) =>
-      item.workoutId === bodyPartObj?.id &&
-      item.bodyPart === bodyPartObj?.name &&
-      item.level === bodyPartObj?.level,
-  );
+  // Built-in plan, or one of the user's custom workouts (level "Custom").
+  const workouts = findPlan(bodyPartObj?.id, bodyPartObj?.name, bodyPartObj?.level);
+
+  // Opened from a Discover exercise search result: show that exercise's
+  // steps straight away (once), after the screen has settled.
+  const openPreviewRef = useRef(null);
+  const focusDoneRef = useRef(false);
+  useEffect(() => {
+    if (!focus || focusDoneRef.current || !workouts) return;
+    const ex = workouts.workoutList?.find((e) => e?.name === focus);
+    if (!ex) return;
+    focusDoneRef.current = true;
+    const t = setTimeout(() => openPreviewRef.current?.(ex.photo, ex.name), 450);
+    return () => clearTimeout(t);
+  }, [focus, workouts]);
 
   if (!workouts) {
     return (
@@ -344,6 +195,20 @@ export default function WorkoutListingScreen({ route }) {
   });
 
   const handleStartWorkout = () => {
+    // A locked Pro session can be reached by a link or notification: offer
+    // Pro / a video unlock before starting.
+    if (workouts && !hasAccess(workouts)) {
+      setUnlockFor(unlockTarget(workouts));
+      return;
+    }
+    // A video pass covers ONE play: use it up now (Pro members don't need one).
+    spendPassFor(workouts);
+    trackEvent("Workout Started", {
+      bodyPart: workouts?.bodyPart || "",
+      level: workouts?.level || "",
+      workout_type: workoutType(workouts),
+      exercises: workouts?.workoutList?.length || 0,
+    });
     Logger.log(
       "Navigating to WorkoutDetail with selectedBodyPart:",
       bodyPartObj?.id,
@@ -389,6 +254,8 @@ export default function WorkoutListingScreen({ route }) {
       }),
     ]).start();
   };
+
+  openPreviewRef.current = openImagePreview;
 
   const closeImagePreview = () => {
     Animated.parallel([
@@ -460,18 +327,20 @@ export default function WorkoutListingScreen({ route }) {
     : 0;
   const levelLabel = isRecovery && recoveryLevels < 2 ? "Gentle" : workouts.level;
 
+  // Recovery plans: the safety note sits quietly under the last exercise.
+  const listFooter = isRecovery ? (
+    <View style={styles.recoveryNote}>
+      <Ionicons name="medkit-outline" size={15} color="#B45309" />
+      <Text style={styles.recoveryNoteText}>
+        Please take care while performing these exercises. Move slowly and stop
+        if anything hurts. If your doctor or physiotherapist has recommended
+        rest, avoid the stretches.
+      </Text>
+    </View>
+  ) : null;
+
   const listHeader = (
     <View>
-    {isRecovery ? (
-      <View style={styles.recoveryNote}>
-        <Ionicons name="medkit-outline" size={18} color="#B45309" />
-        <Text style={styles.recoveryNoteText}>
-          Please take care while performing these exercises. Move slowly and
-          stop if anything hurts. If your doctor or physiotherapist has
-          recommended rest, avoid the stretches.
-        </Text>
-      </View>
-    ) : null}
     <View style={styles.listHeaderCard}>
       <View>
         <Text style={styles.totalWorkoutTitle}>{`Total Workouts`}</Text>
@@ -600,7 +469,7 @@ export default function WorkoutListingScreen({ route }) {
 
           <View style={styles.overlayMeta}>
             <View style={styles.levelBadge}>
-              <Text style={styles.levelBadgeText}>{levelLabel === "Gentle" ? levelLabel : `Level: ${workouts.level}`}</Text>
+              <Text style={styles.levelBadgeText}>{workouts.pro || workouts.free ? workouts.difficulty : workouts.custom ? "My workout" : levelLabel === "Gentle" ? levelLabel : `Level: ${workouts.level}`}</Text>
             </View>
 
             <View style={styles.overlayCalories}>
@@ -617,6 +486,7 @@ export default function WorkoutListingScreen({ route }) {
         data={workouts.workoutList}
         renderItem={renderWorkoutItem}
         ListHeaderComponent={listHeader}
+        ListFooterComponent={listFooter}
         keyExtractor={(item, index) => index.toString()}
         contentContainerStyle={[
           styles.listContent,
@@ -632,11 +502,7 @@ export default function WorkoutListingScreen({ route }) {
       />
 
       <View style={styles.bottomBar}>
-        <CoachStart
-          label={t("start")}
-          onStart={handleStartWorkout}
-          bodyPart={bodyPartObj?.name}
-        />
+        <StartButton label={t("start")} onStart={handleStartWorkout} />
 
         <View style={styles.bannerContainer}>
           <BannerAd
@@ -717,6 +583,13 @@ export default function WorkoutListingScreen({ route }) {
           </Animated.View>
         </Animated.View>
       </Modal>
+
+      <ProUnlockSheet
+        session={unlockFor}
+        source="listing"
+        onClose={() => setUnlockFor(null)}
+        onUnlocked={() => handleStartWorkout()}
+      />
     </SafeAreaView>
   );
 }
@@ -725,19 +598,19 @@ const styles = StyleSheet.create({
   recoveryNote: {
     flexDirection: "row",
     alignItems: "flex-start",
-    gap: 10,
+    gap: 8,
     backgroundColor: colors.primarySoft,
     borderWidth: 1,
     borderColor: "#FED7AA",
     borderRadius: 14,
-    padding: 12,
-    marginBottom: 12,
+    padding: 10,
+    marginTop: 14,
   },
   recoveryNoteText: {
     flex: 1,
     fontFamily: "OpenSans_400Regular",
-    fontSize: moderateScale(12.5),
-    lineHeight: moderateScale(18),
+    fontSize: moderateScale(11),
+    lineHeight: moderateScale(16),
     color: "#7C2D12",
   },
   // ── Exercise rows (one grouped card) ──
@@ -1115,7 +988,7 @@ const styles = StyleSheet.create({
 
   listContent: {
     paddingHorizontal: moderateScale(16),
-    paddingBottom: moderateScale(185),
+    paddingBottom: moderateScale(125),
   },
 
   listHeaderCard: {
@@ -1304,47 +1177,10 @@ const styles = StyleSheet.create({
     marginBottom: moderateScale(8),
   },
 
-  coachRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: moderateScale(8),
-    // Fixed height keeps the Start button from shifting as lines swap.
-    height: moderateScale(52),
-  },
 
-  coachMascot: {
-    width: moderateScale(52),
-    height: moderateScale(52),
-  },
 
-  coachBubble: {
-    flex: 1,
-    marginLeft: moderateScale(10),
-    backgroundColor: colors.primarySoft,
-    borderRadius: moderateScale(14),
-    paddingHorizontal: moderateScale(12),
-    paddingVertical: moderateScale(7),
-    justifyContent: "center",
-    minHeight: moderateScale(40),
-  },
 
-  coachTail: {
-    position: "absolute",
-    left: -moderateScale(5),
-    top: "50%",
-    marginTop: -moderateScale(5),
-    width: moderateScale(10),
-    height: moderateScale(10),
-    backgroundColor: colors.primarySoft,
-    transform: [{ rotate: "45deg" }],
-  },
 
-  motivationText: {
-    fontFamily: "OpenSans_700Bold",
-    fontSize: moderateScale(12.5),
-    color: colors.primary,
-    lineHeight: moderateScale(17),
-  },
 
   bannerContainer: {
     width: "100%",

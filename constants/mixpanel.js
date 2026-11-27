@@ -15,8 +15,12 @@ export const mixpanel = new Mixpanel(
 
 let isMixpanelReady = false;
 
+// Debug builds (Metro / dev client) never send anything to Mixpanel, so test
+// taps don't pollute the real numbers. Events are only logged to the console.
+export const MIXPANEL_ENABLED = !__DEV__;
+
 export const initMixpanel = async () => {
-  if (isMixpanelReady) return;
+  if (!MIXPANEL_ENABLED || isMixpanelReady) return;
 
   try {
     await mixpanel.init();
@@ -26,15 +30,21 @@ export const initMixpanel = async () => {
   }
 };
 
-// Ensures init() has run before any call that touches the SDK.
+// Ensures init() has run before any call that touches the SDK. Resolves
+// false in debug builds: callers then return without touching the SDK.
 const ensureReady = async () => {
+  if (!MIXPANEL_ENABLED) return false;
   if (!isMixpanelReady) await initMixpanel();
+  return true;
 };
 
 // ─── Core event tracking ─────────────────────────────────────────────────────
 export const trackEvent = async (eventName, properties = {}) => {
   try {
-    await ensureReady();
+    if (!(await ensureReady())) {
+      Logger.log("[Mixpanel · debug, not sent]", eventName, properties);
+      return;
+    }
 
     mixpanel.track(eventName, {
       ...properties,
@@ -74,7 +84,7 @@ export const trackScreen = async (screenName, properties = {}) => {
  */
 export const registerUser = async (userId, profile = {}) => {
   try {
-    await ensureReady();
+    if (!(await ensureReady())) return;
 
     const id = String(userId);
     mixpanel.identify(id);
@@ -111,7 +121,7 @@ export const registerUser = async (userId, profile = {}) => {
  */
 export const identifyUser = async (userId, properties = {}) => {
   try {
-    await ensureReady();
+    if (!(await ensureReady())) return;
 
     mixpanel.identify(String(userId));
     if (Object.keys(properties).length > 0) {
@@ -125,7 +135,7 @@ export const identifyUser = async (userId, properties = {}) => {
 // Sets / updates arbitrary properties on the current user's People profile.
 export const setUserProperties = async (properties = {}) => {
   try {
-    await ensureReady();
+    if (!(await ensureReady())) return;
     mixpanel.getPeople().set(properties);
     mixpanel.flush();
   } catch (error) {
@@ -139,7 +149,7 @@ export const setUserProperties = async (properties = {}) => {
  */
 export const setUserPropertiesOnce = async (properties = {}) => {
   try {
-    await ensureReady();
+    if (!(await ensureReady())) return;
     mixpanel.getPeople().setOnce(properties);
     mixpanel.flush();
   } catch (error) {
@@ -154,7 +164,7 @@ export const setUserPropertiesOnce = async (properties = {}) => {
  */
 export const registerSuperPropertiesOnce = async (properties = {}) => {
   try {
-    await ensureReady();
+    if (!(await ensureReady())) return;
     mixpanel.registerSuperPropertiesOnce(properties);
   } catch (error) {
     Logger.log("Mixpanel registerSuperPropertiesOnce error:", String(error));
@@ -164,7 +174,7 @@ export const registerSuperPropertiesOnce = async (properties = {}) => {
 // Increments a numeric People property (e.g. total workouts, total calories).
 export const incrementUserProperty = async (property, value = 1) => {
   try {
-    await ensureReady();
+    if (!(await ensureReady())) return;
     mixpanel.getPeople().increment(property, value);
     mixpanel.flush();
   } catch (error) {
@@ -174,7 +184,7 @@ export const incrementUserProperty = async (property, value = 1) => {
 
 export const resetMixpanel = async () => {
   try {
-    await ensureReady();
+    if (!(await ensureReady())) return;
     mixpanel.reset();
   } catch (error) {
     Logger.log("Mixpanel reset error:", String(error));

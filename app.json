@@ -42,6 +42,7 @@
     },
     "plugins": [
       "expo-router",
+      "./plugins/withOptionalScreenFeatures",
       [
         "expo-splash-screen",
         {

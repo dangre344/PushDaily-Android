@@ -11,7 +11,8 @@ import {
 
 // ─────────────────────────────────────────────
 // Ad Unit IDs
-// Use TestIds in development.
+// Debug builds always use Google's TestIds: tapping real ads while testing
+// counts as invalid traffic and can get the AdMob account limited.
 // Replace production values with real Ad Unit IDs from AdMob.
 // IMPORTANT:
 // App ID uses "~" and belongs in app.json/app.config.js.
@@ -20,19 +21,25 @@ import {
 
 // ─────────────────────────────────────────────
 
-export const AD_UNIT_IDS = {
-  banner: "ca-app-pub-3788587565382003/2126854515",
+import { isProActive } from "../constants/pro";
 
-  interstitial: "ca-app-pub-3788587565382003/5080777760",
+// Minimum time between two interstitials for free users.
+const INTERSTITIAL_GAP_MS = 3 * 60 * 1000;
+let lastInterstitialAt = 0;
+
+export const AD_UNIT_IDS = {
+  banner: __DEV__ ? TestIds.ADAPTIVE_BANNER : "ca-app-pub-3788587565382003/2126854515",
+
+  interstitial: __DEV__ ? TestIds.INTERSTITIAL : "ca-app-pub-3788587565382003/5080777760",
 
   // Test ID in dev so the rewarded ad always fills/shows; real ID in production.
   rewarded: __DEV__
     ? TestIds.REWARDED
     : "ca-app-pub-3788587565382003/9813772844",
 
-  rewardedInterstitial: "ca-app-pub-3788587565382003/6633532586",
+  rewardedInterstitial: __DEV__ ? TestIds.REWARDED_INTERSTITIAL : "ca-app-pub-3788587565382003/6633532586",
 
-  appOpen: "ca-app-pub-3788587565382003/4390512628",
+  appOpen: __DEV__ ? TestIds.APP_OPEN : "ca-app-pub-3788587565382003/4390512628",
 };
 
 const DEFAULT_REQUEST_OPTIONS = {
@@ -107,6 +114,13 @@ class InterstitialAdManager {
   }
 
   show(onAdClosed) {
+    // Push Daily Pro is ad-free: behave as if the ad was closed straight away.
+    // Free users: at most one interstitial every few minutes, however many
+    // screens ask for one — fewer ads, better reviews.
+    if (isProActive() || Date.now() - lastInterstitialAt < INTERSTITIAL_GAP_MS) {
+      onAdClosed?.();
+      return Promise.resolve(false);
+    }
     if (!this.loaded || this.showing) {
       console.warn("[AdMob] Interstitial not ready");
       this.load();
@@ -114,6 +128,7 @@ class InterstitialAdManager {
     }
 
     this.showing = true;
+    lastInterstitialAt = Date.now();
 
     return new Promise((resolve) => {
       const unsubscribeClosed = this.ad.addAdEventListener(
@@ -453,6 +468,7 @@ class AppOpenAdManager {
   }
 
   async showOnForeground() {
+    if (isProActive()) return false; // Pro is ad-free
     if (!this.loaded || this.showing) {
       this.load();
       return false;

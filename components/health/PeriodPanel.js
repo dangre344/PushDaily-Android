@@ -606,11 +606,19 @@ function ReminderPrimer({ visible, busy, onEnable, onClose }) {
  * Periods tab of the Water & Periods screen. All data stays on the device
  * (constants/periodTracker.js); nothing about it is sent to analytics.
  */
-export default function PeriodPanel() {
+/** `autoCare`: opened from a caring reminder — show Do's & Don'ts at once. */
+export default function PeriodPanel({ autoCare = false } = {}) {
   const [data, setData] = useState(null);
   const [sheet, setSheet] = useState(false);
   const [editSettings, setEditSettings] = useState(false);
   const [careOpen, setCareOpen] = useState(false);
+  const [earlyBusy, setEarlyBusy] = useState(false);
+
+  useEffect(() => {
+    if (!autoCare) return;
+    const t = setTimeout(() => setCareOpen(true), 500); // after the screen settles
+    return () => clearTimeout(t);
+  }, [autoCare]);
 
   // ── Reminders (Female / Other only) ──
   const { user } = useUser();
@@ -802,6 +810,41 @@ export default function PeriodPanel() {
               </Pressable>
             </Card>
 
+            {/* Came earlier than predicted? One tap logs today, and the next
+                predictions learn from the real date. */}
+            {status.untilNext > 0 && status.untilNext <= 7 && status.phase !== "period" ? (
+              <Card style={styles.earlyCard}>
+                <View style={styles.earlyIcon}>
+                  <Ionicons name="water" size={ms(18)} color={ROSE} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.earlyTitle}>{partner ? "Did hers start early?" : "Started early?"}</Text>
+                  <Text style={styles.earlySub}>
+                    Logging the real date makes the next predictions smarter.
+                  </Text>
+                </View>
+                <Pressable
+                  disabled={earlyBusy}
+                  onPress={async () => {
+                    tapHaptic();
+                    setEarlyBusy(true);
+                    try {
+                      setData(await logPeriodStart(new Date()));
+                      Toast.success("Logged for today 🌸 Predictions updated", "top");
+                    } catch {
+                      Toast.error("Couldn't save. Please try again.", "top");
+                    }
+                    setEarlyBusy(false);
+                  }}
+                  style={({ pressed }) => [styles.earlyBtn, (pressed || earlyBusy) && { opacity: 0.8 }]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Log period started today"
+                >
+                  <Text style={styles.earlyBtnText}>{earlyBusy ? "Saving…" : "Started today"}</Text>
+                </Pressable>
+              </Card>
+            ) : null}
+
             {/* ── Jack, when it's close ── */}
             {support && isPeriodNearby(status) ? (
               <Card delay={80} style={styles.supportCard}>
@@ -971,6 +1014,19 @@ function StatusHeadline({ status }) {
 }
 
 const styles = StyleSheet.create({
+  earlyCard: { flexDirection: "row", alignItems: "center", gap: 10 },
+  earlyIcon: {
+    width: ms(36),
+    height: ms(36),
+    borderRadius: ms(11),
+    backgroundColor: ROSE + "1A",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  earlyTitle: { fontFamily: "OpenSans_700Bold", fontSize: ms(14), color: colors.text },
+  earlySub: { fontFamily: "OpenSans_400Regular", fontSize: ms(12), color: colors.textMuted, marginTop: 1 },
+  earlyBtn: { backgroundColor: ROSE, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8 },
+  earlyBtnText: { fontFamily: "OpenSans_700Bold", fontSize: ms(12), color: "#FFFFFF" },
   loading: { paddingTop: ms(60), alignItems: "center" },
   scrollContent: { padding: ms(16), paddingBottom: ms(28) },
 

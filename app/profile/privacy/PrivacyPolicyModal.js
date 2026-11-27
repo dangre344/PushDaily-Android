@@ -8,7 +8,7 @@ import {
   View,
 } from "react-native";
 
-import { BannerAd, BannerAdSize } from "react-native-google-mobile-ads";
+import { BannerAd, BannerAdSize } from "../../../ads/ProBannerAd";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { AD_UNIT_IDS } from "../../../ads/Admobmanager";
 import { colors } from "../../../constants/colors";

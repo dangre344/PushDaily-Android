@@ -17,7 +17,7 @@ export const HIIT_CARD_GAP = 14;
  * row doesn't dominate the screen, and the same card style as the rest of the
  * screen: white, 16 radius, hairline border, no shadow.
  */
-function HIITCard({ item, onClick, trending = false, note = null }) {
+function HIITCard({ item, onClick, trending = false, note = null, locked = false, pro = !!item?.pro }) {
   const { t } = useTranslation();
   return (
     <Pressable
@@ -26,18 +26,26 @@ function HIITCard({ item, onClick, trending = false, note = null }) {
       accessibilityRole="button"
       accessibilityLabel={`${item.bodyPart} quick workout`}
     >
+      <ExpoImage style={styles.banner} source={item.img} contentFit="contain" />
+      {/* The note sits ON the poster (not above it), so every card in the
+          row keeps the same height. */}
       {note && !trending ? (
-        <View style={styles.noteStrip}>
-          <Ionicons name="heart" size={ms(12)} color="#FFFFFF" />
+        <View style={styles.noteTag}>
+          <Ionicons name="heart" size={ms(11)} color="#FFFFFF" />
           <Text style={styles.noteText} numberOfLines={1}>
             {note}
           </Text>
         </View>
       ) : null}
-      <ExpoImage style={styles.banner} source={item.img} contentFit="contain" />
       {trending ? (
         <View style={styles.trendingTag}>
           <Text style={styles.trendingText}>🔥 Trending</Text>
+        </View>
+      ) : null}
+      {pro ? (
+        <View style={styles.proTag}>
+          <Ionicons name={locked ? "lock-closed" : "diamond"} size={ms(11)} color="#FFFFFF" />
+          <Text style={styles.trendingText}>PRO</Text>
         </View>
       ) : null}
 
@@ -53,7 +61,9 @@ function HIITCard({ item, onClick, trending = false, note = null }) {
               color={colors.textLight}
             />
             <Text style={styles.sub} numberOfLines={1}>
-              {`${item.workoutList.length} ${t("exercises")}`}
+              {item.minutes
+                ? `${item.minutes} min · ${item.workoutList.length} ${t("exercises")}`
+                : `${item.workoutList.length} ${t("exercises")}`}
             </Text>
           </View>
         </View>
@@ -74,7 +84,7 @@ const styles = StyleSheet.create({
   card: {
     width: HIIT_CARD_WIDTH,
     marginEnd: HIIT_CARD_GAP,
-    // Don't stretch to the tallest card in the row (the ones with a note strip).
+    // Every card is the same height now (notes are overlaid), keep it simple.
     alignSelf: "flex-start",
     borderRadius: 16,
     overflow: "hidden",
@@ -103,15 +113,32 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
   },
   // "For your wife…" strip above the poster, so it never covers the artwork.
-  noteStrip: {
+  noteTag: {
+    position: "absolute",
+    top: 10,
+    left: 10,
+    maxWidth: "80%",
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
     backgroundColor: "#E2547A",
   },
-  noteText: { flex: 1, fontFamily: "OpenSans_700Bold", fontSize: ms(11.5), color: "#FFFFFF" },
+  noteText: { flexShrink: 1, fontFamily: "OpenSans_700Bold", fontSize: ms(10.5), color: "#FFFFFF" },
+  proTag: {
+    position: "absolute",
+    top: 10,
+    right: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: "#1F2937",
+  },
   trendingText: { fontFamily: "OpenSans_700Bold", fontSize: ms(11), color: "#FFFFFF" },
   title: {
     fontSize: ms(14),

@@ -1,4 +1,5 @@
 import { Logger } from "@/constants/Logger";
+import { useIsFocused } from "@react-navigation/native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -29,7 +30,6 @@ import { registerLevelPicker } from "../../constants/levelPicker";
 import {
   getQuickStartOrder,
   sortByQuickStartOrder,
-  quickStartNote,
   trendingQuickStart,
 } from "../../constants/quickStartOrder";
 import { useUser } from "../../constants/UserContext";
@@ -40,6 +40,9 @@ import {
   pickWellnessPrompt,
 } from "../../constants/waterReminder";
 import BadgeLevelUpModal from "../home/BadgeLevelUpModal";
+import { onProChange } from "../../constants/pro";
+import { hasAccess, isProPlan } from "../../constants/proAccess";
+
 import WorkoutBadgeInfo, {
   BADGE_DETAILS,
   BADGE_ORDER,
@@ -53,6 +56,11 @@ import ScanButton from "./Componenets/ScanButton";
 import TodayCard from "./Componenets/TodayCard";
 import WaterPromptModal from "./Componenets/WaterPromptModal";
 import WorkoutLevelModal from "./Componenets/WorkoutLevelModal";
+import ActivePlans from "../../components/program/ActivePlans";
+
+// Quick starts: just these four (Pregnancy and Kegel only for adults, see
+// constants/quickStartOrder.js). Everything else lives in Discover.
+const QUICK_STARTS = new Set(["HIIT", "Glutes", "Pregnancy", "Kegel Stamina"]);
 
 const { scaleHeight, moderateScale: ms } = scaling();
 
@@ -72,9 +80,9 @@ const greetingKey = () => {
 
 // Type scale for this screen: the name is the only ExtraBold text; section
 // titles are Bold, card titles SemiBold, supporting copy Regular.
-function SectionHeader({ title, subtitle, icon }) {
+function SectionHeader({ title, subtitle, icon, style }) {
   return (
-    <View style={styles.section}>
+    <View style={[styles.section, style]}>
       <View style={styles.sectionRow}>
         {icon ? (
           <View style={styles.sectionIcon}>
@@ -89,7 +97,7 @@ function SectionHeader({ title, subtitle, icon }) {
 }
 
 const EMPTY = [];
-const hiitKey = (item, index) => `hiit-${item.id || index}`;
+const hiitKey = (item, index) => `hiit-${item.key || item.id || index}`;
 
 export default function WorkoutScreen() {
   const { t } = useTranslation();
@@ -177,44 +185,14 @@ export default function WorkoutScreen() {
     }, [user]),
   );
 
-  const { hiitWorkouts: hiitWorkoutsDefault } = useMemo(() => {
-    const targetMuscles = ["Upper Body", "Full Body", "Lower Body"];
-    const hiitSet = new Set();
-
-    const result = {
-      hiitWorkouts: [],
-    };
-
-    workoutListGlobal.forEach((item) => {
-      if (item.level !== "Beginner") return;
-
-      let hiitCategory = null;
-
-      if (item.bodyPart === "HIIT") {
-        hiitCategory = "HIIT";
-      } else if (targetMuscles.includes(item.bodyPart)) {
-        hiitCategory = item.bodyPart;
-      } else if (item.bodyPart === "Glutes") {
-        hiitCategory = "Glutes";
-      } else if (item.bodyPart === "Posture Correction") {
-        hiitCategory = "Posture Correction";
-      } else if (item.bodyPart === "Kegel Stamina") {
-        hiitCategory = "Kegel Stamina";
-      } else if (item.bodyPart === "Mobility & Flexibility") {
-        hiitCategory = "Mobility & Flexibility";
-      } else if (item.bodyPart === "Pregnancy") {
-        hiitCategory = "Pregnancy";
-      } else if (item.bodyPart === "Post Pregnancy") {
-        hiitCategory = "Post Pregnancy";
-      }
-
-      if (hiitCategory && !hiitSet.has(hiitCategory)) {
-        hiitSet.add(hiitCategory);
-        result.hiitWorkouts.push(item);
-      }
+  // One Beginner plan per quick-start category (the level picker offers the rest).
+  const hiitWorkoutsDefault = useMemo(() => {
+    const seen = new Set();
+    return workoutListGlobal.filter((item) => {
+      if (item.level !== "Beginner" || !QUICK_STARTS.has(item.bodyPart) || seen.has(item.bodyPart)) return false;
+      seen.add(item.bodyPart);
+      return true;
     });
-
-    return result;
   }, []);
 
   // Recover from Injury: one card per area. Most areas have one gentle plan
@@ -261,10 +239,14 @@ export default function WorkoutScreen() {
     [openRecovery],
   );
 
-  const hiitWorkouts = useMemo(
-    () => sortByQuickStartOrder(hiitWorkoutsDefault, quickStartOrder),
-    [hiitWorkoutsDefault, quickStartOrder],
-  );
+  const hiitWorkouts = useMemo(() => {
+    return sortByQuickStartOrder(hiitWorkoutsDefault, quickStartOrder);
+  }, [hiitWorkoutsDefault, quickStartOrder]);
+
+  // Pro quick start (Kegel) opens like the others; the videos (or Pro) are
+  // asked for on the workout screen's Start button, where they're used at once.
+  const [proTick, setProTick] = useState(0);
+  useEffect(() => onProChange(() => setProTick((t) => t + 1)), []);
 
   const openWorkoutLevelModal = useCallback((item) => {
     setSelectedBodyPart(item);
@@ -282,6 +264,8 @@ export default function WorkoutScreen() {
   const points = home?.points ?? 0;
   const userBadge = useMemo(() => badgeForSnapshot({ points }), [points]);
   const homeLoaded = !!home;
+
+  const isScreenFocused = useIsFocused();
 
   const checkBadgeUpgrade = async () => {
     // Wait for real data: the 0-point placeholder must never be saved as the
@@ -342,17 +326,21 @@ export default function WorkoutScreen() {
     setBadgeInfoVisible(false);
   };
 
+  const openQuickStart = openWorkoutLevelModal;
+
   const trending = trendingQuickStart(user);
   const renderHiitCard = useCallback(
     ({ item }) => (
       <HIITCard
         item={item}
-        onClick={openWorkoutLevelModal}
+        onClick={openQuickStart}
+        pro={isProPlan(item)}
+        locked={!hasAccess(item)}
         trending={item.bodyPart === trending}
-        note={quickStartNote(user, item.bodyPart)}
       />
     ),
-    [openWorkoutLevelModal, trending, user],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- proTick re-checks locks
+    [openQuickStart, trending, user, proTick],
   );
 
   const firstName = (user?.name || "").trim().split(/\s+/)[0];
@@ -419,6 +407,9 @@ export default function WorkoutScreen() {
             onStart={openWorkoutLevelModal}
           />
 
+          {/* Beginner plans in progress: today's day, every time they open. */}
+          <ActivePlans />
+
           <SectionHeader title={t("quickStarts")} icon="flash" />
           {/* The original banner cards, unchanged — the posters carry their
               own artwork and text, so they're shown whole. */}
@@ -443,7 +434,8 @@ export default function WorkoutScreen() {
             })}
           />
 
-          <SectionHeader title={t("trainByBodyPart")} />
+          {/* Quick starts cards already end with their own white space. */}
+          <SectionHeader title={t("trainByBodyPart")} style={styles.sectionTight} />
           <BodyPartGrid
             items={orderedBodyParts}
             onSelect={openWorkoutLevelModal}
@@ -478,10 +470,16 @@ export default function WorkoutScreen() {
         />
       ) : null}
 
+
       {/* Always mounted (toggle via `visible`) — conditionally mounting a
           <Modal> flickers/double-animates on Android. */}
+      {/* Only while this tab is actually on screen. The level-up is detected
+          right after a workout, while the Congrats screen is still on top; a
+          Modal opened from a hidden screen was invisible on Android but
+          caught every tap, so Congrats looked frozen. It now waits and pops
+          up when the user comes back here. */}
       <BadgeLevelUpModal
-        visible={badgeLevelUpVisible}
+        visible={badgeLevelUpVisible && isScreenFocused}
         setVisible={setBadgeLevelUpVisible}
         oldBadge={badgeUpgradeData.oldBadge}
         newBadge={badgeUpgradeData.newBadge}
@@ -562,6 +560,7 @@ const styles = StyleSheet.create({
 
   // 24 between sections, everywhere on this screen.
   section: { paddingHorizontal: 20, marginTop: ms(18) },
+  sectionTight: { marginTop: ms(6) },
   sectionRow: { flexDirection: "row", alignItems: "center", gap: 7 },
   sectionIcon: {
     width: ms(22),

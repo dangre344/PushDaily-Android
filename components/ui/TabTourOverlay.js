@@ -20,17 +20,17 @@ const { width: SCREEN_W } = Dimensions.get("window");
 
 const K_SEEN = "tab_tour_seen_v1";
 
-// One step per bottom tab, in tab order: Quiz, Attendance, Workouts, Event, Profile.
+// One step per bottom tab, in tab order: Report, Discover, Workouts, Event, Profile.
 const STEPS = [
   {
-    emoji: "🧠",
-    title: "Quiz",
-    text: "Test your fitness knowledge, earn XP and climb the ranks — 10 quizzes a day.",
+    emoji: "📊",
+    title: "Report",
+    text: "Your calendar, streaks and overall progress, all in one place.",
   },
   {
-    emoji: "📅",
-    title: "Attendance",
-    text: "See which days you showed up and keep your weekly streak alive.",
+    emoji: "🧭",
+    title: "Discover",
+    text: "Ready-made sessions, search for any workout or exercise, and build your own.",
   },
   {
     emoji: "🏋️",
@@ -40,12 +40,12 @@ const STEPS = [
   {
     emoji: "🏆",
     title: "Event",
-    text: "Join the push-up challenge! The camera counts your reps — tap here to compete.",
+    text: "The push-up challenge (the camera counts your reps) and the daily fitness quiz.",
   },
   {
     emoji: "👤",
     title: "Profile",
-    text: "Milestones, water reminder, and your personal settings live here.",
+    text: "Your weight, milestones, settings and reminders live here.",
   },
 ];
 

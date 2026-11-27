@@ -18,3 +18,10 @@ crons = ["5 0 * * *", "0 4 * * *", "30 13 * * *"]
 # [[kv_namespaces]]
 # binding = "RATE"
 # id = "<created via: wrangler kv namespace create RATE>"
+
+# Pro access (see PRO_SETUP.md). Public value — fine to keep here.
+[vars]
+FIREBASE_PROJECT_ID = "push-daily-home-workout"
+# Set to "1" once every user is on an app version that sends a Firebase token
+# (then requests without a valid token are refused).
+REQUIRE_AUTH = "0"

@@ -1,4 +1,9 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { authHeaders } from "./auth";
+import { isDietQuestion } from "./dietIntent";
+import { injuryLabels } from "./injuries";
+import { isProActive } from "./pro";
+import { proProfileForCoach } from "./proProfile";
 import { APP_TOKEN, WORKER_URL } from "./api";
 import { Logger } from "./Logger";
 import { getMotherhoodFlag } from "./motherhood";
@@ -12,16 +17,19 @@ const MSG_ERROR =
 const MSG_BUSY =
   "I'm getting a lot of questions right now 😅 Please try again in a moment.";
 export const MSG_DAILY_LIMIT =
-  "You've used today's free questions. Watch a quick ad to ask more, or come back tomorrow! 💪";
+  "That's today's free chat used up 💪 Go Pro for unlimited chat with Jack, or come back tomorrow.";
 
 // ── Config ──────────────────────────────────────────────────────────────────
 // Single source of truth for the endpoint lives in constants/api.js. No LLM or
 // database keys exist in the app — the Worker holds them all server-side.
 
 // Tunables (could later be driven by Firebase Remote Config without an update).
-const FREE_AI_PER_DAY = 2; // free Gemini answers before the rewarded-ad gate
-const REWARD_GRANT = 3; //     answers unlocked per rewarded ad watched
-const HARD_CAP = 12; //        absolute per-user daily ceiling (protects the shared quota)
+// Free plan: 5 answers a day, +3 per rewarded video, up to 15. Pro: unlimited
+// (the Worker still applies a high abuse cap). The Worker enforces the same
+// numbers for signed-in users, so changing them here alone isn't enough.
+const FREE_AI_PER_DAY = 5;
+const REWARD_GRANT = 3;
+const HARD_CAP = 15;
 const TIMEOUT_MS = 20000;
 
 const K_USAGE = "ai_usage"; // { date: "YYYY-MM-DD", used, granted }
@@ -75,9 +83,11 @@ const callWorker = async (text, user) => {
       headers: {
         "Content-Type": "application/json",
         "X-App-Token": APP_TOKEN,
+        ...(await authHeaders()),
       },
       body: JSON.stringify({
         question: text,
+        rewards: (await readUsage()).granted, // videos watched today (for the server cap)
         profile: {
           gender: user?.gender,
           age: user?.age,
@@ -85,11 +95,18 @@ const callWorker = async (text, user) => {
           height: user?.height,
           goal: user?.goal,
           experience: user?.experience,
+          injuries: injuryLabels(user?.injuries),
+          food: proProfileForCoach(),
           motherhood: await getMotherhoodFlag(user?.gender),
         },
       }),
       signal: ctrl.signal,
     });
+    if (res.status === 402) {
+      // Server says this needs Pro (diet guidance) or today's free answers are used.
+      const body = await res.json().catch(() => ({}));
+      return body?.error === "limit" ? { limit: true } : { proRequired: body?.feature || "pro" };
+    }
     if (res.status === 429) return { quota: true }; // shared free quota exhausted
     if (!res.ok) throw new Error(`worker ${res.status}`);
     const data = await res.json();
@@ -111,17 +128,24 @@ const callWorker = async (text, user) => {
 export const askTrainer = async (text, user) => {
   if (!WORKER_URL) return { source: "error", text: MSG_NOT_CONFIGURED };
 
-  const { remaining, canEarn } = await getAiAllowance();
-  if (remaining <= 0) {
-    return canEarn
-      ? { status: "need_reward" }
-      : { source: "limit", text: MSG_DAILY_LIMIT };
+  const pro = isProActive();
+  if (!pro) {
+    // Diet & meal guidance is a Pro feature (also enforced by the Worker).
+    if (isDietQuestion(text)) return { status: "pro_required", feature: "diet" };
+    const { remaining, canEarn } = await getAiAllowance();
+    if (remaining <= 0) {
+      return canEarn
+        ? { status: "need_reward" }
+        : { status: "limit_pro", text: MSG_DAILY_LIMIT };
+    }
   }
 
   try {
     const r = await callWorker(text, user);
     if (r.quota) return { source: "busy", text: MSG_BUSY };
-    await markUsed();
+    if (r.proRequired) return { status: "pro_required", feature: r.proRequired };
+    if (r.limit) return { status: "limit_pro", text: MSG_DAILY_LIMIT };
+    if (!pro) await markUsed();
     return { source: "ai", text: r.text };
   } catch (e) {
     Logger.log("[TrainerAI] Gemini error:", String(e));
@@ -161,7 +185,7 @@ export const analyzeWorkoutsAI = async (summary, user) => {
   try {
     const res = await fetch(`${WORKER_URL}/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-App-Token": APP_TOKEN },
+      headers: { "Content-Type": "application/json", "X-App-Token": APP_TOKEN, ...(await authHeaders()) },
       body: JSON.stringify({
         mode: "analyze",
         stats: summary,
@@ -172,6 +196,8 @@ export const analyzeWorkoutsAI = async (summary, user) => {
           height: user?.height,
           goal: user?.goal,
           experience: user?.experience,
+          injuries: injuryLabels(user?.injuries),
+          food: proProfileForCoach(),
           motherhood: await getMotherhoodFlag(user?.gender),
         },
       }),

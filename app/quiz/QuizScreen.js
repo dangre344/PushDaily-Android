@@ -18,6 +18,7 @@ import {
 import { Toast } from "toastify-react-native";
 import { InterstitialAdManager } from "../../ads/Admobmanager";
 import QuizFeedback from "./QuizFeedback";
+import EventBack from "../../components/event/EventBack";
 import { praiseQuiz, sayFromJack, setBubbleHidden } from "../../constants/bubbleMessage";
 import { Image } from "expo-image";
 
@@ -52,7 +53,9 @@ const SKIPPED = -1;
 // Bonus XP per correct answer once a 3-in-a-row combo is running.
 const COMBO_BONUS_XP = 5;
 
-export default function QuizScreen() {
+/** `onAllDone`: set by the Event tab — once today's quizzes are finished, the
+ * result's main button takes the user to the push-up dashboard. */
+export default function QuizScreen({ onAllDone, onBack } = {}) {
   const router = useRouter();
   const { user } = useUser();
 
@@ -454,7 +457,10 @@ export default function QuizScreen() {
       <View style={styles.screen}>
         <View style={styles.hero}>
           <View style={styles.heroTop}>
-            <Text style={styles.heroTitle}>Fitness Quiz</Text>
+            <View style={styles.heroTitleRow}>
+              <EventBack onPress={onBack} />
+              <Text style={styles.heroTitle}>Fitness Quiz</Text>
+            </View>
             <View style={styles.rankPill}>
               <Text style={styles.rankText}>
                 {rank.emoji} {rank.title}
@@ -597,14 +603,16 @@ export default function QuizScreen() {
 
     return (
       <View style={styles.screen}>
-        <LottieView
-          ref={confetti}
-          source={require("../../assets/animations/congrats.json")}
-          autoPlay={false}
-          loop={false}
-          style={styles.confetti}
-          pointerEvents="none"
-        />
+        {/* LottieView ignores pointerEvents; the wrapper lets taps through. */}
+        <View style={styles.confetti} pointerEvents="none">
+          <LottieView
+            ref={confetti}
+            source={require("../../assets/animations/congrats.json")}
+            autoPlay={false}
+            loop={false}
+            style={StyleSheet.absoluteFill}
+          />
+        </View>
 
         <ScrollView
           contentContainerStyle={styles.resultBody}
@@ -691,6 +699,21 @@ export default function QuizScreen() {
         </ScrollView>
 
         <View style={styles.resultActions}>
+          {(summary?.remaining ?? 0) <= 0 && onAllDone ? (
+            // All of today's quizzes are done: next stop, the push-up dashboard.
+            <TouchableOpacity
+              style={styles.againBtn}
+              activeOpacity={0.9}
+              onPress={() => {
+                tapHaptic();
+                trackEvent("Quiz Done Go To Pushups");
+                onAllDone();
+              }}
+            >
+              <Ionicons name="trophy" size={ms(17)} color="#FFFFFF" />
+              <Text style={styles.againText}>Go to the push-up challenge</Text>
+            </TouchableOpacity>
+          ) : (
           <TouchableOpacity
             style={[
               styles.againBtn,
@@ -711,6 +734,7 @@ export default function QuizScreen() {
                 : "New questions tomorrow"}
             </Text>
           </TouchableOpacity>
+          )}
 
           <TouchableOpacity
             style={styles.homeLink}
@@ -767,6 +791,7 @@ export default function QuizScreen() {
           only while it's running, the answer combo. */}
       <View style={styles.playHero}>
         <View style={styles.playHeroRow}>
+          <EventBack onPress={onBack} />
           <Text style={styles.playCount}>
             {qIndex + 1}/{questions.length}
           </Text>
@@ -1049,6 +1074,7 @@ const styles = StyleSheet.create({
     backgroundColor: TINT,
   },
   playHeroRow: { flexDirection: "row", alignItems: "center", gap: ms(8) },
+  heroTitleRow: { flexDirection: "row", alignItems: "center", gap: ms(10) },
   heroTop: {
     flexDirection: "row",
     alignItems: "center",
@@ -1086,7 +1112,7 @@ const styles = StyleSheet.create({
   xpFill: { height: "100%", borderRadius: 999, backgroundColor: colors.primary },
 
   // ── Home body ──
-  body: { padding: ms(16), paddingBottom: ms(170) },
+  body: { padding: ms(16), paddingBottom: ms(110) },
   card: {
     backgroundColor: colors.card,
     borderRadius: ms(18),
@@ -1128,7 +1154,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     left: 0,
     right: 0,
-    bottom: ms(86),
+    bottom: ms(16),
     paddingHorizontal: ms(18),
   },
   tomorrowWrap: {
@@ -1190,7 +1216,7 @@ const styles = StyleSheet.create({
     justifyContent: "center", // card hugs its content and sits centred
     paddingHorizontal: ms(18),
     paddingTop: ms(12),
-    paddingBottom: ms(88), // clears the floating tab bar
+    paddingBottom: ms(20), // own screen now: no tab bar to clear
   },
   qCard: {
     backgroundColor: colors.card,
@@ -1379,7 +1405,7 @@ const styles = StyleSheet.create({
     height: ms(420),
     zIndex: 20,
   },
-  resultBody: { padding: ms(16), paddingTop: ms(24), paddingBottom: ms(190) },
+  resultBody: { padding: ms(16), paddingTop: ms(24), paddingBottom: ms(130) },
   resultCard: {
     backgroundColor: colors.card,
     borderRadius: ms(24),
@@ -1453,7 +1479,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     left: 0,
     right: 0,
-    bottom: ms(78),
+    bottom: ms(16),
     paddingHorizontal: ms(18),
   },
   againBtn: {

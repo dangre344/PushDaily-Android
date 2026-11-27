@@ -20,12 +20,16 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 // v5: Pregnancy moved to 2nd for women over 25.
 // v6: Pregnancy is shown to adult men too (last).
 // v7: Post Pregnancy was added, directly after Pregnancy.
-const STORAGE_KEY = "quickStartOrder_v7";
+// v8: Pregnancy shows unless the user is known to be under 18 (it was hidden
+//     whenever the age was missing).
+const STORAGE_KEY = "quickStartOrder_v8";
 const KEGEL = "Kegel Stamina";
 const MOBILITY = "Mobility & Flexibility";
 const PREGNANCY = "Pregnancy";
 const POST_PREGNANCY = "Post Pregnancy";
 const isAdult = (p) => Number(p?.age) >= 18;
+// Only a known age under 18 hides Pregnancy; a missing age doesn't.
+const isKnownMinor = (p) => Number(p?.age) > 0 && Number(p?.age) < 18;
 const isMaleAdult = (p) => p?.gender === "Male" && Number(p?.age) > 18;
 const BASE_ORDER = ["HIIT", "Full Body", "Upper Body"];
 const ALL = ["Glutes", "Posture Correction", ...BASE_ORDER, MOBILITY, KEGEL];
@@ -44,7 +48,7 @@ export function quickStartOrderFor(profile) {
     if (category === KEGEL && !isAdult(profile)) continue; // adults only
     if (!order.includes(category)) order.push(category);
   }
-  if (isAdult(profile)) {
+  if (!isKnownMinor(profile)) {
     if (profile?.gender === "Female" && Number(profile?.age) > 25)
       order.splice(1, 0, PREGNANCY, POST_PREGNANCY); // 2nd and 3rd posters
     else order.push(PREGNANCY, POST_PREGNANCY);

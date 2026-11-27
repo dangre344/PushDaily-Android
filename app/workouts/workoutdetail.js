@@ -1,6 +1,6 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -18,7 +18,9 @@ import { prepareCoachVoice } from "../../constants/coachVoice";
 import { preloadExercisePhoto } from "../../components/workout/exercisePhotos";
 import { logWorkoutCompleted } from "../../constants/analytics";
 import { colors } from "../../constants/colors";
-import { workoutListGlobal } from "../../constants/Constants";
+import { findPlan } from "../../constants/customWorkouts";
+import { trackEvent } from "../../constants/mixpanel";
+import { workoutType } from "../../constants/workoutType";
 import { successHaptic, tapHaptic } from "../../constants/haptics";
 import { Logger } from "../../constants/Logger";
 import { useUser } from "../../constants/UserContext";
@@ -35,8 +37,9 @@ import {
   exercisePrefill,
   setChatContext,
 } from "../../constants/chatContext";
+import { markProgramDay } from "../../constants/programs";
 import CongratsScreen from "./Componenets/CongratsScreen";
-import CurrentWorkout from "./Componenets/CurrentWorkout";
+import CurrentWorkout, { applyAlwaysMute } from "./Componenets/CurrentWorkout";
 import NextWorkoutInfo from "./Componenets/NextWorkoutInfo";
 
 export default function WorkoutDetail() {
@@ -60,11 +63,12 @@ export default function WorkoutDetail() {
   // The original strict === comparison silently failed when the navigating
   // screen passed slightly different strings (e.g. "shoulder" vs "Shoulder"),
   // returning undefined and causing the save to be skipped with no UI feedback.
-  const workoutsListForBodyPart = workoutListGlobal.find(
-    (item) =>
-      Number(item.workoutId) === Number(bodyPartObj.id) &&
-      normalize(item.bodyPart) === normalize(bodyPartObj.name) &&
-      normalize(item.level) === normalize(bodyPartObj.level),
+  // Built-in plan, or a custom workout (level "Custom") — see customWorkouts.js.
+  // Memoised: a custom plan is rebuilt by toPlan(), and a new object every
+  // render would re-run effects that depend on it.
+  const workoutsListForBodyPart = useMemo(
+    () => findPlan(id, name, level),
+    [id, name, level],
   );
 
   const workouts = workoutsListForBodyPart;
@@ -104,6 +108,8 @@ export default function WorkoutDetail() {
   useEffect(() => {
     prepareCoachVoice();
   }, []);
+  // Runs during this render, before the first exercise mounts and reads it.
+  useState(() => applyAlwaysMute());
 
   // The rest screen after this exercise shows the next one's photo: decode it
   // now so it's on screen the moment the rest starts.
@@ -134,6 +140,8 @@ export default function WorkoutDetail() {
   // "saving" → DB insert in progress, show loader
   // "done"   → DB done, render CongratsScreen
   const [finishState, setFinishState] = useState("none");
+  // League + points from Congrats, shown in the header beside the back button.
+  const [league, setLeague] = useState(null);
 
   // ─── BUG FIX 1: Composite key for the save guard ─────────────────────────
   // The original guard used `workoutId` alone. But workoutId is shared across
@@ -222,6 +230,18 @@ export default function WorkoutDetail() {
       return;
     }
 
+    // A beginner-plan day counts once at least half of it was done.
+    if (workouts?.program && (completedList?.length || 0) >= Math.ceil(totalCount * 0.5)) {
+      if (markProgramDay(workouts.program.key, workouts.program.day)) {
+        trackEvent("Beginner Plan Day Completed", {
+          plan: workouts.program.key,
+          day: workouts.program.day,
+          completed: completedList.length,
+          total: totalCount,
+        });
+      }
+    }
+
     setFinishState("saving");
 
     try {
@@ -244,12 +264,14 @@ export default function WorkoutDetail() {
 
       const completedWorkouts = completedList
         .filter((w) => w?.name)
+        // Custom workouts credit each exercise to the plan it came from, so
+        // stats, attendance and body-part balance stay correct.
         .map((w) => ({
-          workoutId: String(workouts.workoutId),
+          workoutId: String(w._srcWorkoutId ?? workouts.workoutId),
           calories: String(w.calories || 0),
           name: w.name,
-          bodyPart: workouts.bodyPart || "",
-          level: workouts.level || "",
+          bodyPart: w._srcBodyPart || workouts.bodyPart || "",
+          level: w._srcLevel || workouts.level || "",
         }));
 
       if (completedWorkouts.length === 0) {
@@ -359,6 +381,12 @@ export default function WorkoutDetail() {
   // The workout is already saved by the time Congrats shows, so there is nothing
   // to "quit" — go straight back to the Workouts screen instead of asking.
   const exitToWorkouts = () => {
+    // A beginner-plan day returns to its plan screen (it shows what's next).
+    if (workouts?.program) {
+      if (router.canGoBack()) router.back();
+      else router.replace({ pathname: "/discover/program", params: { key: workouts.program.key } });
+      return;
+    }
     router.replace("/home");
   };
 
@@ -420,13 +448,35 @@ export default function WorkoutDetail() {
           />
         </TouchableOpacity>
 
-        <View style={styles.headerCenter}>
-          <Text style={styles.headerTitle} numberOfLines={1}>
-            {workouts.bodyPart} Workout
-          </Text>
-          <Text style={styles.headerSubtitle}>
-            {workouts.level} Level • {workouts.calories} kcal
-          </Text>
+        {/* Where you are, in one quiet line beside the back button (the old
+            count + progress bar took a whole row). */}
+        <View style={styles.headerCount}>
+          {isFinishing && finishState === "done" && league ? (
+            <View accessible accessibilityLabel={`${league.title} league, ${league.score} points${league.earned ? `, plus ${league.earned} today` : ""}${league.remaining > 0 ? `, ${league.remaining} to ${league.nextTitle}` : ""}`}>
+              <View style={styles.leagueRow}>
+                <Text style={styles.leagueEmoji}>{league.emoji}</Text>
+                <Text style={styles.leagueText} numberOfLines={1}>
+                  {league.title} <Text style={styles.headerCountNum}>{league.score}</Text>
+                </Text>
+                {league.earned > 0 ? (
+                  <View style={styles.leaguePill}>
+                    <Text style={styles.leaguePillText}>+{league.earned}</Text>
+                  </View>
+                ) : null}
+              </View>
+              <View style={styles.leagueTrack}>
+                <View style={[styles.leagueFill, { width: `${Math.max(league.percent, 4)}%` }]} />
+              </View>
+            </View>
+          ) : !isFinishing && totalCount > 0 ? (
+            <Text style={styles.headerCountText} numberOfLines={1}>
+              Exercise{" "}
+              <Text style={styles.headerCountNum}>
+                {Math.min(index + 1, totalCount)}
+              </Text>{" "}
+              of {totalCount}
+            </Text>
+          ) : null}
         </View>
 
         {/* Skip the exercise on screen (or, while resting, the one up next) —
@@ -450,31 +500,6 @@ export default function WorkoutDetail() {
         )}
       </Animated.View>
 
-      {/* Session progress — always visible while working out */}
-      {!isFinishing && totalCount > 0 && (
-        <View style={styles.sessionProgress}>
-          <View style={styles.sessionProgressHeader}>
-            <Text style={styles.sessionProgressText}>
-              Exercise {Math.min(index + 1, totalCount)} of {totalCount}
-            </Text>
-            <Text style={styles.sessionProgressPct}>
-              {Math.round((Math.min(index + 1, totalCount) / totalCount) * 100)}%
-            </Text>
-          </View>
-          <View style={styles.sessionProgressTrack}>
-            <View
-              style={[
-                styles.sessionProgressFill,
-                {
-                  width: `${
-                    (Math.min(index + 1, totalCount) / totalCount) * 100
-                  }%`,
-                },
-              ]}
-            />
-          </View>
-        </View>
-      )}
 
       <ScrollView
         style={styles.scrollView}
@@ -491,6 +516,7 @@ export default function WorkoutDetail() {
               workoutCompletedWorkouts={workoutCompletedWorkouts}
               userId={user?._id}
               startTime={startTimeRef.current}
+              onLeague={setLeague}
             />
           ) : (
             // Saving state — small inline loader before Congrats appears
@@ -619,6 +645,14 @@ export default function WorkoutDetail() {
                 activeOpacity={0.7}
                 style={styles.quitLeaveLink}
                 onPress={() => {
+                  trackEvent("Workout Quit", {
+                    bodyPart: workouts?.bodyPart || "",
+                    level: workouts?.level || "",
+                    workout_type: workoutType(workouts),
+                    completed: completedCount,
+                    total: totalCount,
+                    atExercise: Math.min(index + 1, totalCount),
+                  });
                   setQuitModalVisible(false);
                   router.back();
                 }}
@@ -673,6 +707,33 @@ export const styles = StyleSheet.create({
 
   // Shrinks (title ellipsizes) so long names like "Posture Correction" never
   // run under the Skip button.
+  headerCount: { flex: 1, marginStart: 10, justifyContent: "center" },
+  headerCountText: {
+    fontFamily: "OpenSans_500Medium",
+    fontSize: scaling().moderateScale(14),
+    color: colors.textLight,
+  },
+  headerCountNum: { fontFamily: "OpenSans_700Bold", color: colors.text },
+  leagueRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+  leagueEmoji: { fontSize: scaling().moderateScale(15) },
+  leagueText: {
+    flexShrink: 1,
+    fontFamily: "OpenSans_600SemiBold",
+    fontSize: scaling().moderateScale(13),
+    color: colors.textLight,
+  },
+  leaguePill: { backgroundColor: "#10B981", borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1 },
+  leaguePillText: { fontFamily: "OpenSans_800ExtraBold", fontSize: scaling().moderateScale(10.5), color: "#FFFFFF" },
+  leagueTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.track,
+    marginTop: 4,
+    overflow: "hidden",
+    maxWidth: scaling().moderateScale(150),
+  },
+  leagueFill: { height: "100%", borderRadius: 2, backgroundColor: colors.primary },
+  leagueHint: { fontFamily: "OpenSans_500Medium", fontSize: scaling().moderateScale(10.5), color: colors.textMuted, marginTop: 2 },
   headerCenter: {
     flexShrink: 1,
     alignItems: "flex-start",
@@ -919,7 +980,6 @@ export const styles = StyleSheet.create({
     borderRadius: 20,
     paddingHorizontal: 10,
     paddingVertical: 5,
-    borderRadius: 20,
   },
 
   muscleTagText: {
