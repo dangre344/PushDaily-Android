@@ -34,7 +34,7 @@ export const SECTIONS = [
     subtitle: "Day-by-day plans to your first push-up and pull-up",
     icon: "school",
     color: "#0EA5E9",
-    items: [{ g: "pushup" }, { g: "pullup" }],
+    items: [{ g: "pushup" }, { g: "pullup" }, { g: "plank" }],
   },
   {
     id: "burn",

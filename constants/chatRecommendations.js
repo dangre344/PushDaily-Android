@@ -11,7 +11,7 @@ import { getProSessions } from "./proSessions";
 //
 // A rule: { match, items, say, injury? }
 //   items: "s:<sessionKey>" (Discover session) | "p:<bodyPart>" (built-in plan)
-//          | "g:<programKey>" (beginner day-by-day plan: pushup / pullup)
+//          | "g:<programKey>" (beginner day-by-day plan: pushup / pullup / plank)
 //   say:   Jack's short line when he answers without the AI (plan requests)
 
 const PAIN = String.raw`(pain|painful|hurt|hurts|hurting|ache|aching|achy|sore|stiff|stiffness|strain|strained|sprain|sprained|injur\w*|recover\w*|rehab|surgery|tight|tightness)`;
@@ -74,6 +74,12 @@ const RULES = [
     match: /\b(pull|chin)[- ]?ups?\b/i,
     items: ["g:pullup", "s:back", "p:Back"],
     say: "Try the First Pull-Up plan 🔥 12 days: table rows first, then hangs, holds and slow negatives until you pull your own weight. From day 4 you'll need a pull-up bar (a doorway bar is fine).",
+  },
+
+  {
+    match: /\bplanks?\b|\bhold(ing)?\b[^.?!]{0,20}\bplank|\bcore strength\b|\bstronger core\b/i,
+    items: ["g:plank", "p:Abs", "s:killerabs"],
+    say: "Try the 2-Minute Plank plan 🧱 10 days, about 10 minutes a day, from wall planks to a full 2-minute hold. Keep your hips level and squeeze your glutes.",
   },
 
   // ── Goals ──

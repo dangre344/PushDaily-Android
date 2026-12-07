@@ -926,12 +926,6 @@ export default function TrainerChat() {
                           </Text>
                         </View>
                       </View>
-                      {it.pro ? (
-                        <View style={styles.recPro}>
-                          <Ionicons name="diamond" size={ms(10)} color="#FFFFFF" />
-                          <Text style={styles.recProText}>PRO</Text>
-                        </View>
-                      ) : null}
                       <Ionicons name="chevron-forward" size={ms(16)} color={colors.textLight} />
                     </TouchableOpacity>
                   ))}

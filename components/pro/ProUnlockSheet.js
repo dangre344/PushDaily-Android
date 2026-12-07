@@ -11,7 +11,7 @@ import { successHaptic, tapHaptic, warningHaptic } from "../../constants/haptics
 import { trackEvent } from "../../constants/mixpanel";
 import { openPro } from "../../constants/pro";
 import { PRO_SALES_OPEN } from "../../constants/proWaitlist";
-import { recordVideo, resetVideos, VIDEOS_PER_PLAY, videosWatched } from "../../constants/proAccess";
+import { recordVideo, resetVideos, videosWatched } from "../../constants/proAccess";
 import { getProSessions } from "../../constants/proSessions";
 import { preloadRewarded, showRewardedForUnlock } from "../../constants/rewardedUnlock";
 import { scaling } from "../../constants/useScaling";
@@ -111,9 +111,6 @@ export default function ProUnlockSheet({ session, onClose, onUnlocked, source = 
           {wide ? (
             <View style={styles.widePoster}>
               <Image source={poster} style={StyleSheet.absoluteFill} contentFit="contain" />
-              <View style={styles.lock}>
-                <Ionicons name={state === "done" ? "lock-open" : "lock-closed"} size={ms(12)} color="#FFFFFF" />
-              </View>
             </View>
           ) : null}
 
@@ -127,9 +124,6 @@ export default function ProUnlockSheet({ session, onClose, onUnlocked, source = 
                 contentFit="cover"
                 contentPosition={session.tallTop ? "top" : "center"}
               />
-              <View style={styles.lock}>
-                <Ionicons name={state === "done" ? "lock-open" : "lock-closed"} size={ms(12)} color="#FFFFFF" />
-              </View>
             </View>
             )}
             <View style={styles.headText}>
@@ -167,20 +161,20 @@ export default function ProUnlockSheet({ session, onClose, onUnlocked, source = 
             </View>
           ) : (
             <>
-              {/* 1 — Free: one rewarded ad (2 short videos) unlocks one play */}
+              {/* Free: one rewarded ad unlocks one play (no video count shown) */}
               <Pressable
                 onPress={watch}
                 disabled={busy}
                 style={({ pressed }) => [styles.videoBtn, pressed && { opacity: 0.9 }]}
                 accessibilityRole="button"
-                accessibilityLabel={`Free. Watch ${VIDEOS_PER_PLAY} short videos to unlock this session once`}
+                accessibilityLabel="Free. Watch a short video to unlock this session once"
               >
                 {busy ? <ActivityIndicator color={BLUE} /> : <Ionicons name="play-circle" size={ms(26)} color={BLUE} />}
                 <View style={{ flex: 1 }}>
                   <View style={styles.videoTitleRow}>
-                    <Text style={styles.videoText}>{busy ? "Loading video…" : `Watch ${VIDEOS_PER_PLAY} short videos`}</Text>
+                    <Text style={styles.videoText}>{busy ? "Loading video…" : "Watch a short video"}</Text>
                   </View>
-                  <Text style={styles.videoSub}>Back to back · unlocks this session once</Text>
+                  <Text style={styles.videoSub}>Unlocks this session once</Text>
                 </View>
                 {/* FREE, impossible to miss */}
                 <View style={styles.freeBadge}>
@@ -196,7 +190,9 @@ export default function ProUnlockSheet({ session, onClose, onUnlocked, source = 
                 </Text>
               ) : null}
 
-              {/* Two separate choices: a clear "or" between them */}
+              {/* Pro is offered here only once it's on sale. */}
+              {PRO_SALES_OPEN ? (
+              <>
               <View style={styles.or}>
                 <View style={styles.orLine} />
                 <Text style={styles.orText}>or</Text>
@@ -223,6 +219,8 @@ export default function ProUnlockSheet({ session, onClose, onUnlocked, source = 
                   <Ionicons name="arrow-forward" size={ms(18)} color="#FFFFFF" />
                 </LinearGradient>
               </Pressable>
+              </>
+              ) : null}
             </>
           )}
         </View>

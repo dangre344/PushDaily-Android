@@ -42,12 +42,6 @@ function HIITCard({ item, onClick, trending = false, note = null, locked = false
           <Text style={styles.trendingText}>🔥 Trending</Text>
         </View>
       ) : null}
-      {pro ? (
-        <View style={styles.proTag}>
-          <Ionicons name={locked ? "lock-closed" : "diamond"} size={ms(11)} color="#FFFFFF" />
-          <Text style={styles.trendingText}>PRO</Text>
-        </View>
-      ) : null}
 
       <View style={styles.meta}>
         <View style={styles.metaText}>

@@ -11,9 +11,8 @@ import { planMeta } from "../../constants/programs";
 import { getSections, listingParams, planForLevel } from "../../constants/discover";
 import { tapHaptic } from "../../constants/haptics";
 import { trackEvent } from "../../constants/mixpanel";
-import { isProActive, onProChange } from "../../constants/pro";
+import { onProChange } from "../../constants/pro";
 import { hasAccess, isProPlan } from "../../constants/proAccess";
-import { PRO_LOCKED } from "../../constants/proSessions";
 import { useUser } from "../../constants/UserContext";
 import { scaling } from "../../constants/useScaling";
 
@@ -30,10 +29,6 @@ const metaOf = (item) =>
     ? `${item.minutes} min · ${item.workoutList.length} moves`
     : `${item.plans.length > 1 ? `${item.plans.length} levels · ` : ""}${range(item.plans.map((p) => p.minutes))} min`;
 
-const TAG = {
-  free: { icon: "gift", color: "#059669", bg: "#ECFDF5", label: "Free" },
-  pro: { icon: "lock-closed", color: colors.primary, bg: "#FFF4EC", label: "Pro" },
-};
 
 /** "See all" for a Discover section: every workout in it as square tiles. */
 export default function DiscoverSectionScreen() {
@@ -45,11 +40,8 @@ export default function DiscoverSectionScreen() {
   const [tick, setTick] = useState(0);
   useEffect(() => onProChange(() => setTick((t) => t + 1)), []);
 
-  const tagOf = (item) => {
-    if (!isProPlan(item)) return TAG.free;
-    if (!PRO_LOCKED || isProActive()) return null;
-    return TAG.pro;
-  };
+  // No Free / Pro / lock tags (Pro sessions ask for a short video at Start).
+  const tagOf = () => null;
 
   // Opens the workout; a locked Pro one is unlocked at Start (listing).
   const open = (item, index) => {

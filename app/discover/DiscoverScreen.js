@@ -32,7 +32,6 @@ import { selectionHaptic, tapHaptic } from "../../constants/haptics";
 import { trackEvent } from "../../constants/mixpanel";
 import { isProActive, onProChange } from "../../constants/pro";
 import { hasAccess, isProPlan } from "../../constants/proAccess";
-import { PRO_LOCKED } from "../../constants/proSessions";
 import PosterShade, { posterShadow } from "../../components/discover/PosterShade";
 import { useUser } from "../../constants/UserContext";
 import { scaling } from "../../constants/useScaling";
@@ -303,12 +302,9 @@ export default function DiscoverScreen() {
   useEffect(() => {
     if (isFocused) setAccessTick((t) => t + 1);
   }, [isFocused]);
-  const lockOf = (item) => {
-    // Built-in workouts and free sessions are open to everyone.
-    if (!isProPlan(item)) return { kind: "free", label: "Free" };
-    if (!PRO_LOCKED || isProActive()) return null;
-    return { kind: "pro", label: "Pro" };
-  };
+  // No Free / Pro / lock tags on cards: a Pro session simply asks for a short
+  // video at Start (see workoutlisting).
+  const lockOf = () => null;
 
   useEffect(() => onCustomWorkoutsChange(() => setCustom(getCustomWorkouts())), []);
   useEffect(() => {

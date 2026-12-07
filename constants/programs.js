@@ -1,7 +1,7 @@
 import { workoutListGlobal } from "./Constants";
 
-// ─── Beginner plans: "Your first push-up" / "Your first pull-up" ────────────
-// Short day-by-day programs (10 and 12 days) with rest days. Unlike every other workout they
+// ─── Beginner plans: first push-up, first pull-up, 2-minute plank ───────────
+// Short day-by-day programs (10-12 days) with rest days. Unlike every other workout they
 // remember where you are:
 //
 //   • Progress moves when you FINISH a workout day, not with the calendar.
@@ -140,6 +140,20 @@ const PULLUP_WORKOUTS = {
   12: TEST("Test day: your first pull-up", [PL_WARM, R("Scapular Pulls", null, 6), T("Dead Hang", null, 20), R("Pull-Up Test", null, 3), PL_COOL], BAR),
 };
 
+// Hold a 2-Minute Plank · 10 days: 6 workouts + the test (rest on days 3, 6, 9).
+// Every move is already in the app (with videos); no equipment.
+const PK_WARM = R("Cat Cow Stretch", "Posture Correction", 8);
+const PK_COOL = T("Child's Pose Breathing", "Mobility & Flexibility", 30);
+const PLANK_WORKOUTS = {
+  1: WORKOUT("Plank basics", [PK_WARM, ...sets(3, T("Wall Plank", "Upper Body", 30)), ...sets(2, R("Dead Bug", "Posture Correction", 8)), ...sets(2, R("Bird Dog", "Posture Correction", 8)), ...sets(2, T("Plank", "Abs", 20)), PK_COOL]),
+  2: WORKOUT("Core control", [PK_WARM, ...sets(3, T("Plank", "Abs", 25)), ...sets(2, R("Bird Dog", "Posture Correction", 10)), ...sets(2, T("Hollow Hold", "Abs", 15)), PK_COOL]),
+  4: WORKOUT("Longer holds", [PK_WARM, ...sets(3, T("Plank", "Abs", 35)), T("Side Plank (Left)", "Abs", 15), T("Side Plank (Right)", "Abs", 15), T("Side Plank (Left)", "Abs", 15), T("Side Plank (Right)", "Abs", 15), ...sets(2, R("Dead Bug", "Posture Correction", 10)), PK_COOL]),
+  5: WORKOUT("Plank variations", [PK_WARM, ...sets(2, T("Plank", "Abs", 40)), ...sets(2, R("Plank Shoulder Taps", "Abs", 10)), ...sets(2, T("Bear Crawl Hold", "Upper Body", 20)), T("Reverse Plank Hold", "Back", 20), PK_COOL]),
+  7: WORKOUT("Building stamina", [PK_WARM, ...sets(2, T("Plank", "Abs", 50)), T("Side Plank (Left)", "Abs", 20), T("Side Plank (Right)", "Abs", 20), T("Side Plank (Left)", "Abs", 20), T("Side Plank (Right)", "Abs", 20), ...sets(2, R("Plank to Knee Tap", "Abs", 10)), ...sets(2, T("Hollow Hold", "Abs", 20)), PK_COOL]),
+  8: WORKOUT("The 1-minute mark", [PK_WARM, ...sets(2, T("Plank", "Abs", 60)), ...sets(2, R("Mountain Climbers (Slow)", "HIIT", 10)), T("Side Plank (Left)", "Abs", 25), T("Side Plank (Right)", "Abs", 25), T("Cobra Stretch Hold", "Back", 30)]),
+  10: TEST("Test day: hold 2 minutes", [PK_WARM, R("Bird Dog", "Posture Correction", 8), T("Plank", "Abs", 30), T("Plank", "Abs", 120), PK_COOL]),
+};
+
 // Each plan is split into short named phases (the calendar's rows).
 const buildDays = (count, workouts, phases) =>
   Array.from({ length: count }, (_, i) => {
@@ -158,6 +172,11 @@ const PUSHUP_PHASES = [
   { title: "Foundation", from: 1, to: 3 },
   { title: "Knee push-ups", from: 4, to: 6 },
   { title: "Your first push-up", from: 7, to: 10 },
+];
+const PLANK_PHASES = [
+  { title: "Foundation", from: 1, to: 3 },
+  { title: "Longer holds", from: 4, to: 6 },
+  { title: "Your 2 minutes", from: 7, to: 10 },
 ];
 const PULLUP_PHASES = [
   { title: "Pulling basics", from: 1, to: 3 },
@@ -192,9 +211,23 @@ const PROGRAM_LIST = [
     mark: require("../assets/images/program/pullup_mark.png"),
     credit: { workoutId: 2, bodyPart: "Back" },
     phases: PULLUP_PHASES,
-    equipment: "Days 1 and 2 need a sturdy table. From day 4 you'll need a pull-up bar (a doorway bar is fine).",
+    equipment: "Table for days 1–2 · pull-up bar from day 4",
     next: { session: "back", label: "Strong Back & Spine" },
     days: buildDays(12, PULLUP_WORKOUTS, PULLUP_PHASES),
+  },
+  {
+    key: "plank",
+    title: "2-Minute Plank",
+    headline: "Hold a 2-minute plank",
+    goal: "A 2-minute plank in 10 days",
+    gradient: ["#2DD4BF", "#0F766E"],
+    color: "#0D9488",
+    poster: require("../assets/images/program/plank_tall.webp"),
+    mark: require("../assets/images/program/plank_mark.png"),
+    credit: { workoutId: 5, bodyPart: "Abs" },
+    phases: PLANK_PHASES,
+    next: { session: "bellyfat", label: "Belly Fat Burner" },
+    days: buildDays(10, PLANK_WORKOUTS, PLANK_PHASES),
   },
 ];
 
