@@ -54,6 +54,7 @@ import HIITCard, {
 } from "./Componenets/HIITCard";
 import ScanButton from "./Componenets/ScanButton";
 import TodayCard from "./Componenets/TodayCard";
+import { claimStartupSlot } from "../../constants/proOffer";
 import WaterPromptModal from "./Componenets/WaterPromptModal";
 import WorkoutLevelModal from "./Componenets/WorkoutLevelModal";
 import ActivePlans from "../../components/program/ActivePlans";
@@ -156,7 +157,8 @@ export default function WorkoutScreen() {
         const which = await pickWellnessPrompt({
           includePeriods: isFemaleRef.current,
         });
-        if (which && active) {
+        // One start-up prompt per launch (the Pro offer waits its turn).
+        if (which && active && claimStartupSlot()) {
           setPromptTab(which);
           setWaterPromptVisible(true);
           markWaterPromptShown();

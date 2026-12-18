@@ -11,7 +11,7 @@ import { getProSessions } from "./proSessions";
 //
 // A rule: { match, items, say, injury? }
 //   items: "s:<sessionKey>" (Discover session) | "p:<bodyPart>" (built-in plan)
-//          | "g:<programKey>" (beginner day-by-day plan: pushup / pullup / plank)
+//          | "g:<programKey>" (day-by-day plan: pushup / pullup / plank / fatloss)
 //   say:   Jack's short line when he answers without the AI (plan requests)
 
 const PAIN = String.raw`(pain|painful|hurt|hurts|hurting|ache|aching|achy|sore|stiff|stiffness|strain|strained|sprain|sprained|injur\w*|recover\w*|rehab|surgery|tight|tightness)`;
@@ -85,8 +85,8 @@ const RULES = [
   // ── Goals ──
   {
     match: /belly|tummy|stomach fat|love handles?|muffin top|\b(lose|losing|reduce|reducing|shed|cut|burn)\b[^.?!]{0,20}\b(weight|fat|kg|kilos?|pounds|lbs)\b|weight loss|fat loss|get lean|slim down/i,
-    items: ["s:bellyfat", "p:HIIT", "s:cardio10"],
-    say: "Fat loss = a small calorie deficit + moving every day. These burn the most in the least time 🔥",
+    items: ["g:fatloss", "s:bellyfat", "p:HIIT"],
+    say: "Fat loss = a small calorie deficit + moving every day. The 28-Day Fat Loss program gives you a workout, water reminders and a snack idea for each day 🔥",
   },
   {
     match: /\b(\d+|five|ten|seven)[- ]?min(ute)?s?\b|quick workout|short workout|no time|busy|in a hurry/i,
@@ -184,7 +184,7 @@ const resolve = (ref, level) => {
   if (kind === "g") {
     const prog = getProgram(name);
     if (!prog) return null;
-    let sub = `${prog.days.length}-day plan · 10 min a day`;
+    let sub = `${prog.days.length}-day plan · ${(prog.minutesLabel || "10 min/day").replace("/day", " a day")}`;
     try {
       const st = programState(name);
       if (st?.status === "finished") sub = "Plan complete · run it again";
@@ -197,7 +197,7 @@ const resolve = (ref, level) => {
       sub,
       img: prog.poster,
       portrait: true,
-      pro: false,
+      pro: !!prog.pro,
       plan: prog,
       levels: 1,
     };

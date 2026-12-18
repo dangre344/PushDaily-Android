@@ -29,6 +29,7 @@ import { colors, isDark } from "../../../constants/colors";
 import { useUser } from "../../../constants/UserContext";
 import WeightUpdateSheet from "../../../components/weight/WeightUpdateSheet";
 import FirstWorkoutProCard from "../../../components/pro/FirstWorkoutProCard";
+import ProgramCongrats from "../../../components/program/ProgramCongrats";
 import { Logger } from "../../../constants/Logger";
 import { trackEvent } from "../../../constants/mixpanel";
 import { workoutType } from "../../../constants/workoutType";
@@ -548,6 +549,9 @@ const CongratsScreen = ({
           ) : null}
 
         </Animated.View>
+
+        {/* ─── Day-by-day plans: "Day 1 done · one step closer" + what to eat now ─── */}
+        {workouts?.program ? <ProgramCongrats program={workouts.program} /> : null}
 
         {/* ─── Workout rating ─── */}
         <Animated.View

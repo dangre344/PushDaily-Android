@@ -82,8 +82,17 @@ function syncTrialReminder(s) {
 }
 
 const setStatus = (next) => {
+  const changed = !!status?.active !== !!next?.active;
   status = next;
   syncTrialReminder(next);
+  // Pro programs schedule reminders only for days the user can open.
+  if (changed) {
+    try {
+      require("./programReminders")
+        .syncProgramReminders()
+        .catch(() => {});
+    } catch {}
+  }
   try {
     storage()?.setItemSync(CACHE_KEY, JSON.stringify(next));
   } catch {}
@@ -148,18 +157,52 @@ export const purchasesAvailable = () => !!(Purchases && API_KEY);
  * restore picks up a subscription already owned by this Google account.
  * Never throws.
  */
-export async function initPurchases() {
+let initPromise = null;
+export function initPurchases() {
+  // One setup per app run, shared by everyone who calls it (start-up, the
+  // paywall, a purchase); a failed setup can be retried by the next caller.
+  if (!initPromise) {
+    initPromise = doInit().then((ok) => {
+      if (!ok) initPromise = null;
+      return ok;
+    });
+  }
+  return initPromise;
+}
+
+/** Waits for RevenueCat setup (starting it if needed); false if unavailable. */
+const ready = async () => configured || (await initPurchases());
+
+// Sign-in can hang with no network; RevenueCat then starts with the Pro ID
+// (or anonymously) and the uid is linked on a later run.
+const signedInUid = () =>
+  Promise.race([
+    require("./auth").ensureSignedIn().catch(() => null),
+    new Promise((r) => setTimeout(() => r(null), 8000)),
+  ]);
+
+async function doInit() {
   if (!purchasesAvailable()) return false;
   try {
     // The customer is the verified Firebase uid (the Worker checks Pro for
     // the same uid). Falls back to the Pro ID, then to RevenueCat's own
     // anonymous id, if sign-in isn't available.
-    const uid = await require("./auth").ensureSignedIn();
+    const uid = await signedInUid();
     const proId = uid || require("./proProfile").getProId();
     if (!configured) {
       Purchases.configure({ apiKey: API_KEY, appUserID: proId || undefined });
       Purchases.addCustomerInfoUpdateListener((info) => setStatus(fromCustomerInfo(info)));
       configured = true;
+    } else if (uid) {
+      // Configured earlier without sign-in: move to the uid now.
+      await linkUid(uid);
+    }
+    // Started without a uid (offline sign-in): link it once sign-in works.
+    if (!uid) {
+      require("./auth")
+        .ensureSignedIn()
+        .then((u) => u && linkUid(u))
+        .catch(() => {});
     }
     await refreshPro();
     // Once per install: a reinstalled app has a new id but the Google Play
@@ -192,15 +235,36 @@ const markRestored = () => {
   } catch {}
 };
 
-/** Makes the Pro ID the RevenueCat customer (merging any anonymous purchase). */
-export async function linkProId(proId) {
-  if (!configured || !proId) return;
+/** Makes `id` the RevenueCat customer (an anonymous purchase moves with it). */
+async function logInAs(id) {
   try {
-    const { customerInfo } = await Purchases.logIn(String(proId));
+    if ((await Purchases.getAppUserID()) === id) return;
+    const { customerInfo } = await Purchases.logIn(id);
     setStatus(fromCustomerInfo(customerInfo));
+    // A subscription bought under the previous id: sync this Google
+    // account's purchases so it follows the user to the new id.
+    if (!status.active) {
+      const info = await Purchases.syncPurchases().then(() => Purchases.getCustomerInfo());
+      setStatus(fromCustomerInfo(info));
+    }
   } catch (e) {
     Logger.log("[Pro] logIn failed:", String(e));
   }
+}
+
+// The Worker checks Pro for the Firebase uid, so once there is one it is
+// always the customer.
+const linkUid = (uid) => (configured && uid ? logInAs(String(uid)) : Promise.resolve());
+
+/**
+ * Called when the Pro form creates a Pro ID. The Pro ID becomes the customer
+ * only when there's no signed-in uid; switching away from the uid would put
+ * purchases on an id the Worker never checks.
+ */
+export async function linkProId(proId) {
+  if (!proId || !(await ready())) return;
+  const uid = require("./auth").currentUid();
+  await logInAs(String(uid || proId));
 }
 
 /** Opens Pro: the short form first (once), then the plans. */
@@ -273,8 +337,18 @@ const chooseOffering = (offerings) => {
 /** Offer info for the paywall: { reason, banner, badge, endsAt (ms) } */
 export let currentOffer = { reason: "default", banner: null, badge: null, endsAt: null };
 
+/**
+ * How the last getPlans() went: "ok", "none" (RevenueCat answered but has no
+ * products to sell, e.g. before the Play subscription is set up) or "error"
+ * (offline, or RevenueCat/Play unreachable: worth a retry).
+ */
+export let plansStatus = "ok";
+
 export async function getPlans() {
-  if (!configured) return [];
+  if (!(await ready())) {
+    plansStatus = "none";
+    return [];
+  }
   try {
     const offerings = await Purchases.getOfferings();
     const chosen = chooseOffering(offerings);
@@ -339,9 +413,15 @@ export async function getPlans() {
           ? Math.round((1 - plan.perMonthNumber / monthly.priceNumber) * 100)
           : 0;
     }
+    plansStatus = plans.length ? "ok" : "none";
     return plans.sort((a, b) => b.months - a.months);
   } catch (e) {
     Logger.log("[Pro] offerings failed:", String(e));
+    // RevenueCat's "configuration" error means no products in the dashboard
+    // or Play yet: nothing to sell, unlike a network failure.
+    // (CONFIGURATION_ERROR is code "23" in react-native-purchases.)
+    const why = `${e?.code ?? ""} ${e?.readableErrorCode ?? ""} ${e?.message ?? ""}`;
+    plansStatus = String(e?.code) === "23" || /CONFIGURATION_ERROR|no products/i.test(why) ? "none" : "error";
     return [];
   }
 }
@@ -349,26 +429,49 @@ export async function getPlans() {
 /**
  * Buys a plan. Returns { ok: true } | { cancelled: true } | { error: string }.
  */
-export async function purchasePlan(plan) {
-  if (!configured || !plan?.pkg) return { error: "Purchases are not available right now." };
+// react-native-purchases error codes (PURCHASES_ERROR_CODE).
+const ERR_CANCELLED = "1";
+const ERR_ALREADY_OWNED = "6";
+const ERR_PENDING = "20";
+
+let buying = null;
+export function purchasePlan(plan) {
+  // A second tap while Google Play's sheet is opening must not start a
+  // second purchase: both callers share the first one.
+  if (!buying) buying = doPurchase(plan).finally(() => (buying = null));
+  return buying;
+}
+
+async function doPurchase(plan) {
+  if (!plan?.pkg || !(await ready())) return { error: "Purchases are not available right now." };
   try {
     const { customerInfo } = await Purchases.purchasePackage(plan.pkg);
     setStatus(fromCustomerInfo(customerInfo));
     return status.active ? { ok: true } : { pending: true };
   } catch (e) {
-    if (e?.userCancelled) return { cancelled: true };
+    const code = String(e?.code ?? "");
+    if (e?.userCancelled || code === ERR_CANCELLED) return { cancelled: true };
     // Payment pending (e.g. UPI awaiting approval): Pro arrives via the listener.
-    if (String(e?.code) === "PAYMENT_PENDING_ERROR" || /pending/i.test(String(e?.message))) {
+    if (code === ERR_PENDING || code === "PAYMENT_PENDING_ERROR" || /pending/i.test(String(e?.message))) {
       return { pending: true };
     }
-    Logger.log("[Pro] purchase failed:", String(e?.message || e));
+    // This Google account already pays (e.g. bought before a reinstall):
+    // restore it instead of showing an error.
+    if (code === ERR_ALREADY_OWNED || /already (owned|purchased)/i.test(String(e?.message))) {
+      try {
+        const info = await Purchases.restorePurchases();
+        setStatus(fromCustomerInfo(info));
+        if (status.active) return { ok: true, restored: true };
+      } catch {}
+    }
+    Logger.log("[Pro] purchase failed:", code, String(e?.message || e));
     return { error: "The purchase couldn't be completed. You have not been charged." };
   }
 }
 
 /** Restores purchases made with this store account. */
 export async function restorePro() {
-  if (!configured) return { error: "Purchases are not available right now." };
+  if (!(await ready())) return { error: "Purchases are not available right now." };
   try {
     const info = await Purchases.restorePurchases();
     setStatus(fromCustomerInfo(info));

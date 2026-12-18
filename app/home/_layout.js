@@ -16,6 +16,7 @@ import {
   markNavigationGone,
   markNavigationReady,
 } from "../../constants/jackNotifications";
+import ProOfferDialog from "../../components/pro/ProOfferDialog.js";
 import TabTourOverlay, {
   hasSeenTabTour,
 } from "../../components/ui/TabTourOverlay.js";
@@ -29,6 +30,7 @@ import { upgradeWorkoutRemindersIfNeeded } from "../../constants/workoutReminder
 import { useUser } from "../../constants/UserContext.js";
 import { initPurchases } from "../../constants/pro";
 import { syncWaitlist } from "../../constants/proWaitlist";
+import { rememberWorkoutTime, syncProgramReminders } from "../../constants/programReminders";
 import { registerTabNavigation } from "../../constants/tabNavigation.js";
 import { scaling } from "../../constants/useScaling";
 import DiscoverScreen from "../discover/DiscoverScreen.js";
@@ -260,6 +262,8 @@ export default function AppLayout() {
     return runAfterStartup(() => {
       initPurchases();
       syncWaitlist(); // a pre-registration that couldn't upload earlier
+      rememberWorkoutTime(user); // for the pre-workout fuel reminder
+      syncProgramReminders(); // the next 7 days of program nudges
     }, 1500);
   }, [user?._id]);
 
@@ -303,6 +307,8 @@ export default function AppLayout() {
       </Tab.Navigator>
 
       <TabTourOverlay visible={showTour} onDone={() => setShowTour(false)} />
+      {/* Pro launch offer for free users; waits for the tab tour. */}
+      <ProOfferDialog blocked={showTour} />
     </SafeAreaView>
   );
 }

@@ -60,7 +60,73 @@ Useful queries: `select plan, count(*) from pro_waitlist group by plan;` and
 If the token is missing (Firebase Auth not enabled yet / old app), the app's
 own limits apply. After everyone has updated, set `REQUIRE_AUTH = "1"`.
 
-## 4. Deploy
+## 4. Subscription mirror (RevenueCat webhook → Supabase)
+RevenueCat stays the source of truth; this table is a copy for SQL queries
+and support. Every webhook event makes the Worker re-read that user from
+RevenueCat and upsert one row.
+
+Supabase → SQL editor:
+```sql
+create table if not exists pro_subscriptions (
+  user_id        text primary key,   -- Firebase uid (RevenueCat App User ID)
+  active         boolean not null default false,
+  product        text,               -- e.g. pro_yearly:yearly
+  store          text,               -- PLAY_STORE | APP_STORE
+  period_type    text,               -- normal | trial | intro
+  expires_at     timestamptz,
+  will_renew     boolean,
+  billing_issue  boolean,
+  sandbox        boolean,            -- true for licence-tester / test purchases
+  first_seen_at  timestamptz,
+  last_event     text,               -- INITIAL_PURCHASE, RENEWAL, CANCELLATION, EXPIRATION, ...
+  last_event_at  timestamptz,
+  updated_at     timestamptz default now()
+);
+alter table pro_subscriptions enable row level security;  -- service key only
+```
+
+Worker secret (any long random string):
+```
+wrangler secret put RC_WEBHOOK_AUTH
+```
+RevenueCat → Project → Integrations → Webhooks → Add:
+- URL: `https://<your-worker>.workers.dev/revenuecat`
+- Authorization header value: the same string as `RC_WEBHOOK_AUTH`
+- Events: all, both environments (sandbox rows have `sandbox = true`)
+
+Useful queries:
+`select count(*) from pro_subscriptions where active and not sandbox;`
+`select period_type, count(*) from pro_subscriptions where active group by 1;`
+`select user_id, expires_at from pro_subscriptions where billing_issue;`
+
+## 5. Deploy
 ```
 npx wrangler deploy
 ```
+
+## 6. Play Console + RevenueCat (one time)
+1. **Play Console → Monetize → Subscriptions:** create `pro_monthly` and
+   `pro_yearly`, each with an auto-renewing base plan (optional: a free-trial
+   offer). Activate them. Prices are set here, not in the app.
+2. **Google Cloud:** create a service account with the Pub/Sub Admin and
+   Monitoring Viewer roles and a JSON key; in **Play Console → Users and
+   permissions** invite it with "View financial data" and "Manage orders and
+   subscriptions". (Google can take up to 36 h to accept new credentials.)
+3. **RevenueCat → Project → Apps → Play Store app:** package
+   `com.pushdaily.homeworkout.fit`, upload the JSON key, and turn on
+   Google real-time developer notifications (RevenueCat shows the Pub/Sub topic
+   to paste into Play Console → Monetization setup).
+4. **RevenueCat → Products:** import both products → **Entitlements:** create
+   `pro` and attach both → **Offerings:** a `default` offering marked current,
+   with `$rc_monthly` and `$rc_annual` packages. (Optional `welcome` and
+   `winback` offerings are picked up by the app automatically.)
+5. Keys: the public Android SDK key (`goog_…`) is `EXPO_PUBLIC_RC_ANDROID_KEY`
+   in `.env`; the secret key (`sk_…`) only ever goes in `RC_SECRET_KEY` above.
+
+## 7. Testing
+- Add testers under **Play Console → Settings → License testing**; their
+  purchases are free, and renewals happen every few minutes.
+- The build must come from Play (internal testing track), not sideloaded.
+- Until step 6 is done the app shows pre-registration instead of plans, so a
+  release is safe either way. `PRO_SALES_OPEN` in `constants/proWaitlist.js`
+  forces pre-registration when set to false.

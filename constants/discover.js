@@ -42,7 +42,7 @@ export const SECTIONS = [
     subtitle: "Sweaty sessions that torch fat fast",
     icon: "flame",
     color: "#FF6B35",
-    items: [{ s: "express7" }, { s: "boxing" }, { s: "cardio10" }],
+    items: [{ g: "fatloss" }, { s: "express7" }, { s: "boxing" }, { s: "cardio10" }],
   },
   {
     id: "core",

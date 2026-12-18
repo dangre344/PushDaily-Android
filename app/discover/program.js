@@ -9,18 +9,25 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { colors, isDark } from "../../constants/colors";
 import { successHaptic, tapHaptic } from "../../constants/haptics";
 import { trackEvent } from "../../constants/mixpanel";
+import { DAILY_HABITS, tipFor } from "../../constants/fatLossTips";
+import { onProChange, openPro } from "../../constants/pro";
 import { getProSessions } from "../../constants/proSessions";
 import {
+  dayNeedsPro,
   getDayPlan,
   getProgram,
   groupedMoves,
+  habitsFor,
   markStarted,
   PROGRAM_LEVEL,
   programState,
+  remindersOn,
   repeatToday,
   restartProgram,
   setHasBar,
+  setRemindersOn,
   stopProgram,
+  toggleHabit,
 } from "../../constants/programs";
 import { scaling } from "../../constants/useScaling";
 
@@ -31,6 +38,17 @@ const fmtDate = (key) => {
   return new Date(y, (m || 1) - 1, d || 1).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 };
 const inDaysText = (n) => (n <= 1 ? "tomorrow" : `in ${n} days`);
+const PRO_COLOR = "#FF6B35";
+
+// Programs with reminders ask for notification permission once, on the first
+// start, and only while Android still shows the system prompt.
+const askNotificationsOnce = async () => {
+  try {
+    const N = require("expo-notifications");
+    const p = await N.getPermissionsAsync();
+    if (p.status !== "granted" && p.canAskAgain !== false) await N.requestPermissionsAsync();
+  } catch {}
+};
 
 /**
  * A beginner plan (First Push-Up / First Pull-Up): today's workout or rest
@@ -58,6 +76,8 @@ export default function ProgramScreen() {
     const sub = AppState.addEventListener("change", (s) => s === "active" && refresh());
     return () => sub.remove();
   }, [refresh]);
+  // Buying Pro (from this screen's paywall) unlocks the rest at once.
+  useEffect(() => onProChange(() => refresh()), [refresh]);
 
   // `tick` re-reads the saved progress (on focus, on app resume, after edits).
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -82,10 +102,22 @@ export default function ProgramScreen() {
   }
 
   const total = prog.days.length;
+  const unlockPro = (d, via) => {
+    tapHaptic();
+    trackEvent("Program Pro Gate", { plan: prog.key, day: d?.day, via });
+    setPreview(null);
+    openPro(router, `program_${prog.key}`);
+  };
   const go = (d, via) => {
     const plan = getDayPlan(prog.key, d.day);
     if (!plan) return;
+    // Pro programs: free preview days, then Pro (every start comes through here).
+    if (dayNeedsPro(prog.key, d.day)) {
+      unlockPro(d, via);
+      return;
+    }
     tapHaptic();
+    if (prog.reminders && !state.started) askNotificationsOnce();
     markStarted(prog.key);
     trackEvent("Beginner Plan Day Started", { plan: prog.key, day: d.day, via, status: state.status });
     setPreview(null);
@@ -131,6 +163,26 @@ export default function ProgramScreen() {
             },
           ]),
       },
+      ...(prog.reminders
+        ? [
+            {
+              text: remindersOn(prog.key) ? "Turn reminders off" : "Turn reminders on",
+              onPress: () => {
+                const on = !remindersOn(prog.key);
+                setRemindersOn(prog.key, on);
+                if (on) askNotificationsOnce();
+                trackEvent("Program Reminders Toggled", { plan: prog.key, on });
+                Alert.alert(
+                  on ? "Reminders on" : "Reminders off",
+                  on
+                    ? "Up to 4 a day: water before meals, a snack idea and your workout. Never after 9 pm."
+                    : "You won't get water, snack or workout reminders for this plan.",
+                );
+                refresh();
+              },
+            },
+          ]
+        : []),
       {
         text: "Stop this plan",
         style: "destructive",
@@ -188,12 +240,15 @@ export default function ProgramScreen() {
         <LinearGradient colors={prog.gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
           <View style={styles.heroRow}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.heroEyebrow}>BEGINNER PLAN</Text>
+              <View style={styles.eyebrowRow}>
+                {prog.pro ? <Ionicons name="diamond" size={ms(11)} color="#FFFFFF" /> : null}
+                <Text style={styles.heroEyebrow}>{prog.eyebrow || "BEGINNER PLAN"}</Text>
+              </View>
               <Text style={styles.heroTitle}>{prog.headline}</Text>
               <View style={styles.heroChips}>
                 {[
                   ["calendar-outline", `${total} days`],
-                  ["time-outline", "10 min/day"],
+                  ["time-outline", prog.minutesLabel || "10 min/day"],
                   ["barbell-outline", `${state.totalWorkouts} workouts`],
                 ].map(([icon, label]) => (
                   <View key={icon} style={styles.heroChip}>
@@ -236,6 +291,7 @@ export default function ProgramScreen() {
           prog={prog}
           state={state}
           onStart={startDay}
+          onUnlock={unlockPro}
           onExercise={setExercise}
           onRepeat={() => {
             if (repeatToday(prog.key)) {
@@ -260,6 +316,11 @@ export default function ProgramScreen() {
           nextLabel={nextSession ? prog.next.label : null}
           onNext={openNext}
         />
+
+        {/* ── Pro programs: today's habits and snack idea ── */}
+        {prog.habits && state.status !== "finished" && !dayNeedsPro(prog.key, state.dayNumber) ? (
+          <HabitsCard prog={prog} day={state.dayNumber} onChange={refresh} />
+        ) : null}
 
         {/* ── The whole plan, week by week ── */}
         <View style={styles.sectionRow}>
@@ -295,11 +356,13 @@ export default function ProgramScreen() {
         {/* ── How it works ── */}
         <Text style={[styles.sectionTitle, { marginTop: 20 }]}>How it works</Text>
         <View style={styles.howRow}>
-          {[
-            ["repeat", "2 days on,\n1 day off"],
-            ["moon", "Rest makes\nyou stronger"],
-            ["hourglass-outline", "Missed a day?\nIt waits"],
-          ].map(([icon, text]) => (
+          {(
+            prog.how || [
+              ["repeat", "2 days on,\n1 day off"],
+              ["moon", "Rest makes\nyou stronger"],
+              ["hourglass-outline", "Missed a day?\nIt waits"],
+            ]
+          ).map(([icon, text]) => (
             <View key={icon} style={styles.howTile}>
               <View style={[styles.howIcon, { backgroundColor: prog.color + "1A" }]}>
                 <Ionicons name={icon} size={ms(16)} color={prog.color} />
@@ -309,6 +372,7 @@ export default function ProgramScreen() {
           ))}
         </View>
         <Text style={styles.footNote}>Move slow and controlled. Stop if anything hurts.</Text>
+        {prog.howNote ? <Text style={styles.healthNote}>{prog.howNote}</Text> : null}
       </ScrollView>
 
       <DaySheet
@@ -317,6 +381,7 @@ export default function ProgramScreen() {
         day={preview}
         onClose={() => setPreview(null)}
         onStart={(d) => startDay(d, "calendar")}
+        onUnlock={(d) => unlockPro(d, "calendar")}
       />
       <ExerciseSheet exercise={exercise} onClose={() => setExercise(null)} />
     </SafeAreaView>
@@ -324,7 +389,7 @@ export default function ProgramScreen() {
 }
 
 // ── Today card: one clear thing to do (or not) today ────────────────────────
-function TodayCard({ prog, state, onStart, onExercise, onRepeat, onStretch, onRestart, nextLabel, onNext }) {
+function TodayCard({ prog, state, onStart, onUnlock, onExercise, onRepeat, onStretch, onRestart, nextLabel, onNext }) {
   const { status, day, next } = state;
 
   if (status === "finished") {
@@ -369,9 +434,13 @@ function TodayCard({ prog, state, onStart, onExercise, onRepeat, onStretch, onRe
           <Ionicons name="leaf-outline" size={ms(17)} color={GREEN} />
           <Text style={[styles.outlineText, { color: GREEN }]}>Light stretch</Text>
         </Pressable>
-        <Pressable style={styles.textBtn} onPress={() => onStart(next, "rest_early")}>
-          <Text style={[styles.textBtnText, { color: prog.color }]}>Start Day {next.day} now</Text>
-        </Pressable>
+        {dayNeedsPro(prog.key, next.day) ? (
+          <ProUnlockLine prog={prog} onPress={() => onUnlock(next, "rest")} />
+        ) : (
+          <Pressable style={styles.textBtn} onPress={() => onStart(next, "rest_early")}>
+            <Text style={[styles.textBtnText, { color: prog.color }]}>Start Day {next.day} now</Text>
+          </Pressable>
+        )}
       </View>
     );
   }
@@ -406,6 +475,7 @@ function TodayCard({ prog, state, onStart, onExercise, onRepeat, onStretch, onRe
             </Text>
           </View>
         ) : null}
+        {next && dayNeedsPro(prog.key, next.day) ? <ProUnlockLine prog={prog} onPress={() => onUnlock(next, "done")} /> : null}
         <Pressable style={styles.textBtn} onPress={onRepeat}>
           <Text style={[styles.textBtnText, { color: colors.textLight }]}>Too hard? Repeat it</Text>
         </Pressable>
@@ -457,14 +527,106 @@ function TodayCard({ prog, state, onStart, onExercise, onRepeat, onStretch, onRe
           </Pressable>
         ))}
       </View>
-      <Pressable
-        style={({ pressed }) => [styles.startBtn, { backgroundColor: prog.color }, pressed && styles.pressed]}
-        onPress={() => onStart(day, status === "new" ? "first" : "today")}
-        accessibilityRole="button"
-      >
-        <Ionicons name="play" size={ms(18)} color="#FFFFFF" />
-        <Text style={styles.startText}>{status === "new" ? "Start the plan" : `Start Day ${day.day}`}</Text>
-      </Pressable>
+      {dayNeedsPro(prog.key, day.day) ? (
+        <>
+          <Pressable
+            style={({ pressed }) => [styles.startBtn, { backgroundColor: PRO_COLOR }, pressed && styles.pressed]}
+            onPress={() => onUnlock(day, "today")}
+            accessibilityRole="button"
+          >
+            <Ionicons name="diamond" size={ms(16)} color="#FFFFFF" />
+            <Text style={styles.startText}>Unlock Day {day.day} with Pro</Text>
+          </Pressable>
+          <Text style={styles.proNote}>
+            Days 1–{prog.pro.freeDays} are free. Pro unlocks all {prog.days.length} days, reminders and daily habits.
+          </Text>
+        </>
+      ) : (
+        <>
+          <Pressable
+            style={({ pressed }) => [styles.startBtn, { backgroundColor: prog.color }, pressed && styles.pressed]}
+            onPress={() => onStart(day, status === "new" ? "first" : "today")}
+            accessibilityRole="button"
+          >
+            <Ionicons name="play" size={ms(18)} color="#FFFFFF" />
+            <Text style={styles.startText}>{status === "new" ? "Start the plan" : `Start Day ${day.day}`}</Text>
+          </Pressable>
+          {status === "new" && prog.pro && dayNeedsPro(prog.key, prog.days.length) ? (
+            <Text style={styles.proNote}>
+              First {prog.pro.freeDays} days free · then Pro
+            </Text>
+          ) : null}
+        </>
+      )}
+    </View>
+  );
+}
+
+// "Day 4 is a Pro day" line under rest / done cards.
+function ProUnlockLine({ prog, onPress }) {
+  return (
+    <Pressable style={({ pressed }) => [styles.proLine, pressed && styles.pressed]} onPress={onPress} accessibilityRole="button">
+      <Ionicons name="diamond" size={ms(14)} color={PRO_COLOR} />
+      <Text style={styles.proLineText} numberOfLines={2}>
+        Your free days are done. <Text style={{ color: PRO_COLOR }}>Unlock all {prog.days.length} days with Pro</Text>
+      </Text>
+      <Ionicons name="chevron-forward" size={ms(16)} color={colors.textMuted} />
+    </Pressable>
+  );
+}
+
+// ── Today's habits (Pro programs): water, a walk and one small habit ────────
+function HabitsCard({ prog, day, onChange }) {
+  const tip = tipFor(day);
+  const [ticked, setTicked] = useState(() => habitsFor(prog.key));
+  const items = [...DAILY_HABITS, { id: "tip", icon: "sparkles", label: tip.habit }];
+  const done = items.filter((h) => ticked.includes(h.id)).length;
+  const toggle = (h) => {
+    const next = toggleHabit(prog.key, h.id);
+    setTicked(next);
+    if (next.includes(h.id)) {
+      tapHaptic();
+      if (next.length === items.length) successHaptic();
+    }
+    trackEvent("Program Habit Ticked", { plan: prog.key, habit: h.id, on: next.includes(h.id), day });
+    onChange?.();
+  };
+  return (
+    <View style={styles.card}>
+      <View style={[styles.sectionRow, { marginTop: 0, marginBottom: 4 }]}>
+        <Text style={styles.sectionTitle}>Today&apos;s habits</Text>
+        <Text style={[styles.weekCount, done === items.length && { color: GREEN }]}>
+          {done}/{items.length}
+        </Text>
+      </View>
+      {items.map((h) => {
+        const on = ticked.includes(h.id);
+        return (
+          <Pressable
+            key={h.id}
+            onPress={() => toggle(h)}
+            style={({ pressed }) => [styles.habitRow, pressed && styles.pressed]}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: on }}
+            accessibilityLabel={h.label}
+          >
+            <View style={[styles.habitBox, on && { backgroundColor: GREEN, borderColor: GREEN }]}>
+              {on ? <Ionicons name="checkmark" size={ms(14)} color="#FFFFFF" /> : null}
+            </View>
+            <Ionicons name={h.icon} size={ms(16)} color={on ? colors.textMuted : prog.color} />
+            <Text style={[styles.habitText, on && styles.habitTextDone]} numberOfLines={2}>
+              {h.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+      <View style={styles.snackRow}>
+        <Text style={styles.snackEmoji}>🥗</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.snackLabel}>SNACK IDEA</Text>
+          <Text style={styles.snackText}>{tip.snack}</Text>
+        </View>
+      </View>
     </View>
   );
 }
@@ -522,7 +684,7 @@ function Legend({ color, ring, icon, label }) {
 }
 
 // ── A day from the calendar: what's in it, and Start when it's the one ──────
-function DaySheet({ prog, state, day, onClose, onStart }) {
+function DaySheet({ prog, state, day, onClose, onStart, onUnlock }) {
   const insets = useSafeAreaInsets();
   if (!day) return null;
   const done = state.done[day.day];
@@ -530,6 +692,7 @@ function DaySheet({ prog, state, day, onClose, onStart }) {
   const plan = day.type === "rest" ? null : getDayPlan(prog.key, day.day);
   const moves = plan ? groupedMoves(prog.key, day.day) : [];
   const locked = !done && !isNext && day.type !== "rest" && state.next && day.day > state.next.day;
+  const proDay = day.type !== "rest" && dayNeedsPro(prog.key, day.day);
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <View style={styles.sheetRoot}>
@@ -569,7 +732,15 @@ function DaySheet({ prog, state, day, onClose, onStart }) {
                   </View>
                 ))}
               </View>
-              {isNext && state.status !== "done_today" ? (
+              {proDay ? (
+                <Pressable
+                  style={({ pressed }) => [styles.startBtn, { backgroundColor: PRO_COLOR }, pressed && styles.pressed]}
+                  onPress={() => onUnlock(day)}
+                >
+                  <Ionicons name="diamond" size={ms(16)} color="#FFFFFF" />
+                  <Text style={styles.startText}>Unlock with Pro</Text>
+                </Pressable>
+              ) : isNext && state.status !== "done_today" ? (
                 <Pressable style={({ pressed }) => [styles.startBtn, { backgroundColor: prog.color }, pressed && styles.pressed]} onPress={() => onStart(day)}>
                   <Ionicons name="play" size={ms(18)} color="#FFFFFF" />
                   <Text style={styles.startText}>Start Day {day.day}</Text>
@@ -814,6 +985,51 @@ const styles = StyleSheet.create({
   howIcon: { width: ms(34), height: ms(34), borderRadius: ms(12), alignItems: "center", justifyContent: "center" },
   howText: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(11.5), lineHeight: ms(15), color: colors.text, textAlign: "center" },
   footNote: { fontFamily: "OpenSans_500Medium", fontSize: ms(11.5), color: colors.textMuted, textAlign: "center", marginTop: 14 },
+  healthNote: {
+    fontFamily: "OpenSans_500Medium",
+    fontSize: ms(10.5),
+    lineHeight: ms(15),
+    color: colors.textMuted,
+    textAlign: "center",
+    marginTop: 8,
+    paddingHorizontal: 8,
+  },
+  eyebrowRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+  proNote: { fontFamily: "OpenSans_500Medium", fontSize: ms(11.5), color: colors.textMuted, textAlign: "center", marginTop: 8 },
+  proLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: PRO_COLOR + "14",
+  },
+  proLineText: { flex: 1, fontFamily: "OpenSans_600SemiBold", fontSize: ms(12.5), color: colors.text, lineHeight: ms(17) },
+  habitRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 9 },
+  habitBox: {
+    width: ms(22),
+    height: ms(22),
+    borderRadius: ms(7),
+    borderWidth: 2,
+    borderColor: colors.track,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  habitText: { flex: 1, fontFamily: "OpenSans_600SemiBold", fontSize: ms(13.5), color: colors.text },
+  habitTextDone: { color: colors.textMuted, textDecorationLine: "line-through" },
+  snackRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 8,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: isDark ? "#1F2A22" : "#ECFDF5",
+  },
+  snackEmoji: { fontSize: ms(22) },
+  snackLabel: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(10), color: GREEN, letterSpacing: 0.8 },
+  snackText: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(13), color: colors.text, marginTop: 1 },
 
   sheetRoot: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.45)" },
   sheet: { backgroundColor: colors.card, borderRadius: 24, marginHorizontal: 12, padding: 16, maxHeight: "86%" },

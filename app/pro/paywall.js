@@ -27,6 +27,7 @@ import {
   getPlans,
   isProActive,
   onProChange,
+  plansStatus,
   purchasePlan,
   purchasesAvailable,
   restorePro,
@@ -101,9 +102,13 @@ export default function PaywallScreen() {
   const [pro, setPro] = useState(isProActive);
   const [offer, setOffer] = useState(null);
   const [now, setNow] = useState(Date.now());
-  // Before launch: benefits + a free pre-registration instead of plans.
-  const presale = !PRO_SALES_OPEN;
-  const available = !presale && purchasesAvailable();
+  // Before launch: benefits + a free pre-registration instead of plans. Also
+  // used when sales are on but the store has nothing to sell yet (products
+  // not set up in Play / RevenueCat), so the paywall is never a dead end.
+  const available = PRO_SALES_OPEN && purchasesAvailable();
+  const [noProducts, setNoProducts] = useState(false);
+  const [reload, setReload] = useState(0);
+  const presale = !available || noProducts;
   const { user } = useUser() || {};
   const [joined, setJoined] = useState(waitlistEntry);
   const [editing, setEditing] = useState(false);
@@ -138,20 +143,29 @@ export default function PaywallScreen() {
 
   useEffect(() => {
     let alive = true;
-    if (presale) {
+    const showPresale = (reason) => {
       setPlans([]);
       syncWaitlist(); // retry an upload that failed earlier
-      trackEvent("Paywall Viewed", { source: String(source), presale: true, joined: !!waitlistEntry() });
-      return;
-    }
+      if (reload === 0) {
+        trackEvent("Paywall Viewed", { source: String(source), presale: true, reason, joined: !!waitlistEntry() });
+      }
+    };
     if (!available) {
-      setPlans([]);
-      trackEvent("Paywall Viewed", { source: String(source), available: false });
+      showPresale(PRO_SALES_OPEN ? "unavailable" : "sales_closed");
       return;
     }
     getPlans().then((p) => {
       if (!alive) return;
+      if (!p.length && plansStatus === "none") {
+        setNoProducts(true);
+        showPresale("no_products");
+        return;
+      }
       setPlans(p);
+      if (!p.length) {
+        trackEvent("Paywall Plans Failed", { source: String(source), retry: reload });
+        return;
+      }
       setOffer({ ...currentOffer });
       setSelected(p[0]?.id || null); // longest plan = best value
       trackEvent("Paywall Viewed", {
@@ -164,7 +178,7 @@ export default function PaywallScreen() {
     return () => {
       alive = false;
     };
-  }, [available, presale, source]);
+  }, [available, source, reload]);
 
   // Tick once a second only while a real countdown is on screen.
   const endsAt = offer?.endsAt && offer.endsAt > now ? offer.endsAt : null;
@@ -470,10 +484,20 @@ export default function PaywallScreen() {
           ) : plans === null ? (
             <ActivityIndicator color={colors.primary} style={{ marginVertical: 24 }} />
           ) : plans.length === 0 ? (
-            <View style={styles.notice}>
+            <Pressable
+              onPress={() => {
+                tapHaptic();
+                setPlans(null);
+                setReload((n) => n + 1);
+              }}
+              style={({ pressed }) => [styles.notice, pressed && { opacity: 0.7 }]}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading plans"
+            >
               <Ionicons name="cloud-offline-outline" size={ms(18)} color={colors.primary} />
-              <Text style={styles.noticeText}>Couldn&apos;t load plans. Check your connection and try again.</Text>
-            </View>
+              <Text style={styles.noticeText}>Couldn&apos;t load plans. Check your connection, then tap to retry.</Text>
+              <Ionicons name="refresh" size={ms(18)} color={colors.primary} />
+            </Pressable>
           ) : (
             plans.map((p) => {
               const on = p.id === selected;

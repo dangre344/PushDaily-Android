@@ -1160,6 +1160,12 @@ export default {
       return json({ error: "method_not_allowed" }, 405);
     }
 
+    // RevenueCat webhook → subscription mirror in Supabase (PRO_SETUP.md §4).
+    // Has its own secret, so it comes before the app-token gate.
+    if (new URL(request.url).pathname === "/revenuecat") {
+      return handleRevenueCatWebhook(request, env);
+    }
+
     // Cheap gate against drive-by abuse of the public endpoint.
     if (env.APP_TOKEN && request.headers.get("X-App-Token") !== env.APP_TOKEN) {
       return json({ error: "unauthorized" }, 401);
@@ -1613,7 +1619,8 @@ async function hasProEntitlement(env, uid) {
     const ent = data?.subscriber?.entitlements?.pro;
     const exp = ent?.expires_date ? Date.parse(ent.expires_date) : null;
     const pro = !!ent && (exp === null || exp > Date.now());
-    proCache.set(uid, { pro, until: Date.now() + 5 * 60 * 1000 });
+    // "Not Pro" is cached briefly so a fresh purchase counts within seconds.
+    proCache.set(uid, { pro, until: Date.now() + (pro ? 5 * 60 : 30) * 1000 });
     if (proCache.size > 5000) proCache.clear();
     return pro;
   } catch (e) {
@@ -1621,6 +1628,91 @@ async function hasProEntitlement(env, uid) {
     // RevenueCat unreachable: don't punish a possibly-paying user for a few minutes.
     return hit ? hit.pro : false;
   }
+}
+
+// ── RevenueCat webhook: keep pro_subscriptions (Supabase) up to date ──
+// RevenueCat stays the source of truth (and the Worker still asks it live);
+// this table is a copy for queries and support. Each event only says "this
+// user changed": the current state is re-read from RevenueCat, so retried or
+// out-of-order events can't leave a stale row.
+//   secret: RC_WEBHOOK_AUTH (same value as the webhook's Authorization header)
+function safeEqual(a, b) {
+  const x = new TextEncoder().encode(String(a));
+  const y = new TextEncoder().encode(String(b));
+  let diff = x.length ^ y.length;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
+  return diff === 0;
+}
+
+const isoOrNull = (v) => {
+  const t = typeof v === "number" ? v : Date.parse(v);
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+};
+
+async function handleRevenueCatWebhook(request, env) {
+  const expected = env.RC_WEBHOOK_AUTH;
+  if (!expected || !safeEqual(request.headers.get("Authorization") || "", expected)) {
+    return json({ error: "unauthorized" }, 401);
+  }
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "bad_request" }, 400);
+  }
+  const ev = body?.event || {};
+  const ids = new Set(
+    [ev.app_user_id, ...(ev.transferred_from || []), ...(ev.transferred_to || [])].filter(
+      (x) => typeof x === "string" && x && x.length <= 128,
+    ),
+  );
+  for (const id of ids) {
+    proCache.delete(id);
+    // RevenueCat's own anonymous ids aren't users the app or Worker knows.
+    if (id.startsWith("$RCAnonymousID")) continue;
+    if (!(await mirrorSubscriber(env, id, ev))) {
+      return json({ error: "store_failed" }, 500); // RevenueCat retries later
+    }
+  }
+  return json({ ok: true });
+}
+
+async function mirrorSubscriber(env, uid, ev) {
+  if (!env.RC_SECRET_KEY) return false;
+  let sub;
+  try {
+    const res = await fetchWithTimeout(
+      `https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(uid)}`,
+      { headers: { Authorization: `Bearer ${env.RC_SECRET_KEY}`, Accept: "application/json" } },
+      8000,
+    );
+    if (!res.ok) throw new Error(`rc ${res.status}`);
+    sub = (await res.json())?.subscriber || {};
+  } catch (e) {
+    console.log(`[rc-webhook] read ${uid} failed: ${String(e)}`);
+    return false;
+  }
+  const ent = sub.entitlements?.pro || null;
+  const exp = ent?.expires_date ? Date.parse(ent.expires_date) : null;
+  const active = !!ent && (exp === null || exp > Date.now());
+  const product = ent?.product_identifier || null;
+  const s = (product && sub.subscriptions?.[product]) || {};
+  const row = {
+    user_id: uid,
+    active,
+    product,
+    store: s.store || ev.store || null,
+    period_type: s.period_type || null, // normal | trial | intro
+    expires_at: isoOrNull(ent?.expires_date),
+    will_renew: active ? !s.unsubscribe_detected_at : false,
+    billing_issue: !!s.billing_issues_detected_at,
+    sandbox: !!s.is_sandbox,
+    first_seen_at: isoOrNull(sub.first_seen),
+    last_event: typeof ev.type === "string" ? ev.type.slice(0, 40) : null,
+    last_event_at: isoOrNull(ev.event_timestamp_ms),
+    updated_at: new Date().toISOString(),
+  };
+  return supabaseUpsert(env, "pro_subscriptions", row);
 }
 
 // ── Per-user daily usage counter (Supabase RPC; null = counting unavailable) ──

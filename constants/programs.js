@@ -1,7 +1,8 @@
 import { workoutListGlobal } from "./Constants";
 
-// ─── Beginner plans: first push-up, first pull-up, 2-minute plank ───────────
-// Short day-by-day programs (10-12 days) with rest days. Unlike every other workout they
+// ─── Day-by-day plans: first push-up, first pull-up, 2-minute plank, and the
+// 28-Day Fat Loss Pro program ───────────────────────────────────────────────
+// Short beginner programs (10-12 days) and one 28-day Pro program, with rest days. Unlike every other workout they
 // remember where you are:
 //
 //   • Progress moves when you FINISH a workout day, not with the calendar.
@@ -154,6 +155,56 @@ const PLANK_WORKOUTS = {
   10: TEST("Test day: hold 2 minutes", [PK_WARM, R("Bird Dog", "Posture Correction", 8), T("Plank", "Abs", 30), T("Plank", "Abs", 120), PK_COOL]),
 };
 
+// 28-Day Fat Loss (Pro) · 4 weeks of: 5 workouts, an active-recovery day,
+// a rest day. Week 4 ends with the Day 28 "finish line" instead of a rest.
+// Low impact in week 1, then more rounds and jumping moves each week.
+// Every move is already in the app (with videos); no equipment.
+const FL_WARM = [T("Arm Circles", "HIIT", 20), R("Marching in Place", "Legs", 20)];
+const FL_COOL = [T("Hamstring Stretch", "Mobility & Flexibility", 30), T("Child's Pose Breathing", "Mobility & Flexibility", 30)];
+const rounds = (n, moves) => Array.from({ length: n }, () => moves).flat();
+const FL = (title, n, circuit, finisher = []) => WORKOUT(title, [...FL_WARM, ...rounds(n, circuit), ...finisher, ...FL_COOL]);
+const RECOVERY = (title) =>
+  WORKOUT(title, [
+    T("Cat Cow Stretch", "Mobility & Flexibility", 40),
+    R("Thoracic Rotation", "Mobility & Flexibility", 10),
+    R("Marching in Place", "Legs", 30),
+    T("Hip Flexor Stretch", "Mobility & Flexibility", 40),
+    T("Hamstring Stretch", "Mobility & Flexibility", 40),
+    T("Cobra Stretch Hold", "Mobility & Flexibility", 30),
+    T("Child's Pose Breathing", "Mobility & Flexibility", 40),
+  ]);
+const FATLOSS_WORKOUTS = {
+  // Week 1 · Kick-start (low impact)
+  1: FL("Fat-burn basics", 2, [T("Jumping Jacks", "HIIT", 30), R("Bodyweight Squats", "Legs", 12), T("Mountain Climbers (Slow)", "HIIT", 20), R("Glute Bridges", "Legs", 12)], [T("Plank", "Abs", 20)]),
+  2: FL("Low-impact cardio", 2, [T("Side Steps", "HIIT", 30), T("Butt Kicks", "HIIT", 30), R("Step Back Lunges", "Legs", 10), R("Standing Toe Touch", "HIIT", 10), T("High Knees", "HIIT", 20)]),
+  3: FL("Legs & core", 2, [R("Bodyweight Squats", "Legs", 15), R("Lunges", "Legs", 10), T("Wall Sit", "Legs", 30), R("Crunches", "Abs", 12), T("Flutter Kicks", "Abs", 20)]),
+  4: FL("Cardio circuit", 2, [T("Jumping Jacks", "HIIT", 40), T("High Knees", "HIIT", 30), T("Punches", "Upper Body", 30), T("Mountain Climbers (Slow)", "HIIT", 30), R("Glute Bridges", "Legs", 15)]),
+  5: FL("Full-body burn", 2, [R("Bodyweight Squats", "Legs", 15), R("Knee Push-Ups", "Upper Body", 10), T("Butt Kicks", "HIIT", 30), R("Reverse Crunches", "Abs", 12)], [T("Plank", "Abs", 25)]),
+  6: RECOVERY("Active recovery"),
+  // Week 2 · Build the burn (3 rounds)
+  8: FL("HIIT starter", 3, [T("Jumping Jacks", "HIIT", 30), R("Jump Squats", "HIIT", 10), T("Mountain Climbers", "HIIT", 30), T("Fast Feet", "HIIT", 20)], [T("Plank", "Abs", 30)]),
+  9: FL("Lower-body burn", 3, [R("Squat Pulses", "Legs", 15), R("Curtsy Lunges", "Legs", 10), R("Glute Bridges", "Legs", 15), R("Calf Raises", "Legs", 15)], [T("Wall Sit", "Legs", 40)]),
+  10: FL("Core cardio", 3, [T("High Knees", "HIIT", 30), R("Bicycle Crunches", "Abs", 12), R("Plank Shoulder Taps", "Abs", 12), R("Toe Touch Crunch", "HIIT", 12)]),
+  11: FL("Full-body circuit", 3, [R("Burpees (Half)", "HIIT", 8), R("Knee Push-Ups", "Upper Body", 10), R("Lunges", "Legs", 12), R("Skater Steps", "HIIT", 12)]),
+  12: FL("Cardio boxing", 3, [T("Shadow Boxing", "Upper Body", 40), T("Punches Fast", "Upper Body", 30), T("Butt Kicks", "HIIT", 30), T("Side Steps", "HIIT", 30)], [T("Plank", "Abs", 30)]),
+  13: RECOVERY("Active recovery"),
+  // Week 3 · Push harder
+  15: FL("Interval blast", 3, [R("Burpees (Half)", "HIIT", 10), T("High Knees", "HIIT", 40), R("Jump Squats", "HIIT", 12), T("Mountain Climbers", "HIIT", 40)]),
+  16: FL("Legs & glutes", 3, [R("Jump Squats", "HIIT", 12), R("Step Back Lunges", "Legs", 14), R("Lateral Lunges", "Legs", 12), R("Single Leg Glute Bridges (Left)", "Legs", 10), R("Single Leg Glute Bridges (Right)", "Legs", 10)]),
+  17: FL("Core burner", 3, [R("Leg Raises", "Abs", 12), R("Bicycle Crunches", "Abs", 16), R("Plank to Knee Tap", "Abs", 12), T("Flutter Kicks", "Abs", 30)], [T("Hollow Hold", "Abs", 20)]),
+  18: FL("Total-body HIIT", 3, [R("Burpees", "HIIT", 8), T("Plank Jacks", "HIIT", 30), R("Skater Bounds", "HIIT", 12), R("Push-Ups", "HIIT", 10)]),
+  19: FL("Cardio endurance", 3, [T("Jumping Jacks", "HIIT", 45), T("Fast Feet", "HIIT", 30), R("Skater Steps", "HIIT", 14), T("Butt Kicks", "HIIT", 40), T("Mountain Climbers", "HIIT", 30)]),
+  20: RECOVERY("Active recovery"),
+  // Week 4 · Finish strong
+  22: FL("Max-burn intervals", 3, [R("Burpees", "HIIT", 10), R("Jump Lunges", "HIIT", 12), T("High Knees", "HIIT", 45), T("Plank Jacks", "HIIT", 30)]),
+  23: FL("Lower-body power", 3, [R("Jump Squats", "HIIT", 15), R("Curtsy Lunges", "Legs", 12), R("Plie Squats", "Legs", 15), T("Squat Hold", "HIIT", 30), R("Calf Raises", "Legs", 20)]),
+  24: FL("Core & cardio", 3, [T("Mountain Climbers", "HIIT", 40), R("Bicycle Crunches", "Abs", 16), R("Plank Shoulder Taps", "Abs", 16), R("V-Ups", "Abs", 10), T("High Knees", "HIIT", 30)]),
+  25: FL("Full-body strength", 3, [R("Push-Ups", "HIIT", 12), R("Walking Lunges", "Glutes", 14), R("Plank Up-Down", "Upper Body", 10), R("Hip Thrust", "Glutes", 15), T("Superman Hold", "Upper Body", 30)]),
+  26: FL("Cardio finisher", 3, [T("Jumping Jacks", "HIIT", 45), R("Burpees (Half)", "HIIT", 12), R("Skater Bounds", "HIIT", 14), T("Fast Feet", "HIIT", 40)]),
+  27: RECOVERY("Active recovery"),
+  28: TEST("Finish line: your best effort", [...FL_WARM, ...rounds(3, [R("Burpees", "HIIT", 10), R("Jump Squats", "HIIT", 15), T("Mountain Climbers", "HIIT", 40), T("High Knees", "HIIT", 40)]), T("Plank", "Abs", 45), ...FL_COOL]),
+};
+
 // Each plan is split into short named phases (the calendar's rows).
 const buildDays = (count, workouts, phases) =>
   Array.from({ length: count }, (_, i) => {
@@ -177,6 +228,12 @@ const PLANK_PHASES = [
   { title: "Foundation", from: 1, to: 3 },
   { title: "Longer holds", from: 4, to: 6 },
   { title: "Your 2 minutes", from: 7, to: 10 },
+];
+const FATLOSS_PHASES = [
+  { title: "Week 1 · Kick-start", from: 1, to: 7 },
+  { title: "Week 2 · Build the burn", from: 8, to: 14 },
+  { title: "Week 3 · Push harder", from: 15, to: 21 },
+  { title: "Week 4 · Finish strong", from: 22, to: 28 },
 ];
 const PULLUP_PHASES = [
   { title: "Pulling basics", from: 1, to: 3 },
@@ -227,7 +284,37 @@ const PROGRAM_LIST = [
     credit: { workoutId: 5, bodyPart: "Abs" },
     phases: PLANK_PHASES,
     next: { session: "bellyfat", label: "Belly Fat Burner" },
+    keywords: "plank hold core abs stomach",
     days: buildDays(10, PLANK_WORKOUTS, PLANK_PHASES),
+  },
+  {
+    key: "fatloss",
+    // Names and copy follow Google Play's health policy: a workout and habit
+    // programme, no promised weight loss, no medical claims.
+    title: "28-Day Fat Loss",
+    headline: "Burn calories, build habits",
+    goal: "28 days of home workouts and healthy habits",
+    eyebrow: "PRO PROGRAM",
+    minutesLabel: "10–25 min/day",
+    gradient: ["#FB7185", "#BE123C"],
+    color: "#E11D48",
+    poster: require("../assets/images/program/fatloss_tall.webp"),
+    mark: require("../assets/images/program/fatloss_mark.png"),
+    credit: { workoutId: 7, bodyPart: "HIIT" },
+    phases: FATLOSS_PHASES,
+    // Days 1-3 are a free preview; the rest needs Pro (see dayNeedsPro).
+    pro: { freeDays: 3 },
+    habits: true, // daily checklist + snack idea (constants/fatLossTips.js)
+    reminders: true, // water / snack / workout nudges (constants/programReminders.js)
+    how: [
+      ["flame-outline", "5 workouts\na week"],
+      ["leaf-outline", "Recovery days\nbuilt in"],
+      ["checkbox-outline", "Daily habits\n& snack ideas"],
+    ],
+    howNote: "Results vary from person to person. This is general fitness guidance, not medical advice: check with a doctor first if you have a health condition or injury, or are pregnant.",
+    next: { session: "express7", label: "Express workouts" },
+    keywords: "fat loss weight loss lose weight belly fat burn calories cardio hiit 28 day challenge slim lean",
+    days: buildDays(28, FATLOSS_WORKOUTS, FATLOSS_PHASES),
   },
 ];
 
@@ -413,11 +500,61 @@ export function programState(key, today = localDayKey()) {
   return { ...base, status: "ready", day: next, next, dayNumber: next.day, lateDays: gap - restBetween - 1 };
 }
 
+// ── Pro programs: free preview days, then Pro ─────────────────────────────
+/** True when this day is past the free preview of a Pro program and the user isn't Pro. */
+export function dayNeedsPro(key, day) {
+  const prog = getProgram(key);
+  if (!prog?.pro || Number(day) <= prog.pro.freeDays) return false;
+  try {
+    return !require("./pro").isProActive();
+  } catch {
+    return true;
+  }
+}
+
+// ── Daily habits (Pro programs with `habits`) ──────────────────────────────
+// Ticked per calendar day: { "2026-12-17": ["water", "walk", "tip"] }. Only
+// the last 40 days are kept.
+export function habitsFor(key, dayKey = localDayKey()) {
+  const list = read(key)?.habits?.[dayKey];
+  return Array.isArray(list) ? list : [];
+}
+
+export function toggleHabit(key, id, dayKey = localDayKey()) {
+  const st = read(key) || {};
+  const all = { ...(st.habits || {}) };
+  const cur = new Set(Array.isArray(all[dayKey]) ? all[dayKey] : []);
+  if (cur.has(id)) cur.delete(id);
+  else cur.add(id);
+  all[dayKey] = [...cur];
+  const keep = Object.keys(all).sort().slice(-40);
+  write(key, { ...st, habits: Object.fromEntries(keep.map((k) => [k, all[k]])) });
+  return [...cur];
+}
+
+/** Program reminders on/off (on unless turned off). */
+export const remindersOn = (key) => read(key)?.remindersOff !== true;
+export function setRemindersOn(key, on) {
+  write(key, { ...(read(key) || {}), remindersOff: !on });
+  syncReminders();
+}
+
+// Reschedules program reminders after any change (lazy: keeps this file free
+// of notification modules for screens that only read plans).
+const syncReminders = () => {
+  try {
+    require("./programReminders")
+      .syncProgramReminders()
+      .catch(() => {});
+  } catch {}
+};
+
 /** The plan was opened for a workout: it now counts as started (Workouts tab card). */
 export function markStarted(key) {
   const st = read(key) || {};
   if (st.startedAt) return;
   write(key, { ...st, startedAt: Date.now(), done: st.done || {} });
+  syncReminders();
 }
 
 /**
@@ -432,8 +569,26 @@ export function markProgramDay(key, day) {
   const st = read(key) || {};
   const done = { ...(st.done || {}), [day]: localDayKey() };
   const finished = s.next.day === s.prog.days.filter((d) => d.type !== "rest").pop().day;
-  write(key, { ...st, startedAt: st.startedAt || Date.now(), done, ...(finished ? { finishedAt: Date.now() } : null) });
+  // When the workout started (minutes after midnight), for usualWorkoutTime().
+  const now = new Date();
+  const started = now.getHours() * 60 + now.getMinutes() - (getDayPlan(key, day)?.minutes || 15);
+  const times = [...(Array.isArray(st.times) ? st.times : []), (started + 1440) % 1440].slice(-5);
+  write(key, { ...st, startedAt: st.startedAt || Date.now(), done, times, ...(finished ? { finishedAt: Date.now() } : null) });
+  syncReminders();
   return true;
+}
+
+/**
+ * When this user usually starts the plan's workouts, from their last few
+ * days: { hour, minute } (the median), or null before the first one.
+ */
+export function usualWorkoutTime(key) {
+  const times = read(key)?.times;
+  if (!Array.isArray(times) || !times.length) return null;
+  const sorted = [...times].filter((n) => Number.isFinite(n)).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  const m = sorted[Math.floor((sorted.length - 1) / 2)];
+  return { hour: Math.floor(m / 60), minute: m % 60 };
 }
 
 /** "Too hard? Repeat it": today's finished day becomes the next workout again. */
@@ -444,14 +599,22 @@ export function repeatToday(key) {
   const done = { ...(st.done || {}) };
   delete done[s.day.day];
   write(key, { ...st, done });
+  syncReminders();
   return true;
 }
 
-/** Back to Day 1 (stays on the Workouts tab). */
-export const restartProgram = (key) => write(key, { startedAt: Date.now(), done: {}, hasBar: !!read(key)?.hasBar });
+/** Back to Day 1 (stays on the Workouts tab). Habits and the reminder choice are kept. */
+export const restartProgram = (key) => {
+  const st = read(key) || {};
+  write(key, { startedAt: Date.now(), done: {}, hasBar: !!st.hasBar, habits: st.habits, remindersOff: st.remindersOff, times: st.times });
+  syncReminders();
+};
 
 /** Leave the plan: progress is cleared and it disappears from the Workouts tab. */
-export const stopProgram = (key) => write(key, {});
+export const stopProgram = (key) => {
+  write(key, {});
+  syncReminders();
+};
 
 export const setHasBar = (key) => write(key, { ...(read(key) || {}), hasBar: true });
 
@@ -479,7 +642,12 @@ export const discoverItem = (p) => ({
   bodyPart: p.title,
   tallImg: p.poster,
   tallTop: true, // square crops keep the title at the top of the poster
-  haystack: norm(`${p.title} ${p.headline} ${p.key} beginner plan first ${p.key === "pushup" ? "push up push-up pushups chest" : "pull up pull-up pullups chin up back bar"}`),
+  haystack: norm(
+    `${p.title} ${p.headline} ${p.key} plan ${p.pro ? "program pro" : "beginner first"} ${
+      p.keywords || (p.key === "pushup" ? "push up push-up pushups chest" : "pull up pull-up pullups chin up back bar")
+    }`,
+  ),
+  pro: !!p.pro,
   nameKey: norm(p.title),
 });
 
@@ -489,5 +657,8 @@ export function planMeta(item) {
   if (!s) return "";
   if (s.status === "finished") return "Plan complete 🎉";
   if (s.started) return `Day ${s.dayNumber} of ${s.prog.days.length}`;
+  if (s.prog.pro && dayNeedsPro(s.prog.key, s.prog.days.length)) {
+    return `${s.prog.days.length} days · first ${s.prog.pro.freeDays} free`;
+  }
   return `${s.prog.days.length} days · ${s.totalWorkouts} workouts`;
 }

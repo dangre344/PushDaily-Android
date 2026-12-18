@@ -8,9 +8,11 @@ import { Logger } from "./Logger";
 // which stores it in Supabase (table pro_waitlist). A failed upload stays
 // "pending" and is retried on the next app start or paywall visit.
 //
-// Flip PRO_SALES_OPEN to true when the Play subscription is live: the normal
-// paywall (plans + purchase) comes back and nothing else needs to change.
-export const PRO_SALES_OPEN = false;
+// PRO_SALES_OPEN = true shows the real paywall (plans + purchase). Until the
+// subscription products exist in Play / RevenueCat (or on a build without the
+// RevenueCat key), the paywall falls back to pre-registration by itself, so
+// turning this on early is safe. Set false to force pre-registration.
+export const PRO_SALES_OPEN = true;
 
 const KEY = "pro_waitlist_v1";
 export const WAITLIST_PLANS = [
