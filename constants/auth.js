@@ -5,7 +5,7 @@ import { Logger } from "./Logger";
 // The uid is:
 //   • the RevenueCat customer id (purchases belong to it), and
 //   • proven to the Cloudflare Worker with a short-lived signed ID token, so
-//     Pro-only AI features (unlimited chat, diet guidance) can't be used by
+//     Pro-only AI features (more daily chats, diet guidance) can't be used by
 //     copying someone's id or patching the app.
 // If Firebase Auth isn't enabled yet (or the phone is offline) everything
 // keeps working as before: getIdToken() just returns null.

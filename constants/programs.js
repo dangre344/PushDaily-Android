@@ -302,8 +302,32 @@ const PROGRAM_LIST = [
     mark: require("../assets/images/program/fatloss_mark.png"),
     credit: { workoutId: 7, bodyPart: "HIIT" },
     phases: FATLOSS_PHASES,
-    // Days 1-3 are a free preview; the rest needs Pro (see dayNeedsPro).
-    pro: { freeDays: 3 },
+    // Every day needs Pro (see dayNeedsPro). The way to try it is Pro's own
+    // free trial; without Pro the `journey` below is shown, not the workouts.
+    pro: { freeDays: 0 },
+    journey: {
+      title: "Your 28-day journey",
+      subtitle: "Four weeks of home workouts and small daily habits",
+      weeks: [
+        "Find your rhythm and learn the moves.",
+        "Build on week 1 as your stamina grows.",
+        "Push a little harder, with recovery days built in.",
+        "Bring it together and finish with habits you can keep.",
+      ],
+      gets: [
+        ["calendar", "A workout for every training day"],
+        ["checkbox", "Daily habit checklist"],
+        ["restaurant", "Snack ideas, veg options too"],
+        ["notifications", "Workout & water reminders"],
+        ["chatbubbles", "Meal guidance from Jack"],
+        ["home", "Made for home"],
+      ],
+      helps: [
+        ["repeat", "Habits", "Moving, drinking water and eating at regular times can start to feel normal."],
+        ["scale", "Weight", "Regular exercise with balanced meals can help you manage your weight."],
+        ["flash", "Fitness", "Steady training can help you build stamina and strength."],
+      ],
+    },
     habits: true, // daily checklist + snack idea (constants/fatLossTips.js)
     reminders: true, // water / snack / workout nudges (constants/programReminders.js)
     how: [
@@ -501,6 +525,9 @@ export function programState(key, today = localDayKey()) {
 }
 
 // ── Pro programs: free preview days, then Pro ─────────────────────────────
+/** True when nothing of this plan is open to the user: show its journey, not its workouts. */
+export const programLocked = (key) => !!getProgram(key)?.journey && dayNeedsPro(key, 1);
+
 /** True when this day is past the free preview of a Pro program and the user isn't Pro. */
 export function dayNeedsPro(key, day) {
   const prog = getProgram(key);
@@ -658,7 +685,9 @@ export function planMeta(item) {
   if (s.status === "finished") return "Plan complete 🎉";
   if (s.started) return `Day ${s.dayNumber} of ${s.prog.days.length}`;
   if (s.prog.pro && dayNeedsPro(s.prog.key, s.prog.days.length)) {
-    return `${s.prog.days.length} days · first ${s.prog.pro.freeDays} free`;
+    return s.prog.pro.freeDays
+      ? `${s.prog.days.length} days · first ${s.prog.pro.freeDays} free`
+      : `${s.prog.days.length} days · Pro`;
   }
   return `${s.prog.days.length} days · ${s.totalWorkouts} workouts`;
 }

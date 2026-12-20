@@ -26,6 +26,7 @@ import {
   msUntilUtcReset,
 } from "../../constants/leaderboard";
 import { trackEvent, trackScreen } from "../../constants/mixpanel";
+import { isProActive } from "../../constants/pro";
 import {
   DAILY_QUIZ_LIMIT,
   getQuizSummary,
@@ -249,7 +250,8 @@ export default function EventScreen() {
   // First push-up session of the day is free; extra sessions need a rewarded ad.
   const onStart = async () => {
     const n = await getTodaySessionCount();
-    if (n < 1) {
+    if (n < 1 || isProActive()) {
+      // Pro is ad-free: every session starts straight away.
       router.push("/event/pushup");
       return;
     }

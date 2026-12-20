@@ -2,8 +2,23 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { useIsFocused } from "@react-navigation/native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
+import LottieView from "lottie-react-native";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  AccessibilityInfo,
+  ActivityIndicator,
+  Alert,
+  Animated,
+  Easing,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { colors } from "../../constants/colors";
 import { successHaptic, tapHaptic } from "../../constants/haptics";
@@ -16,9 +31,17 @@ import {
   purchasePlan,
   purchasesAvailable,
 } from "../../constants/pro";
-import { claimStartupSlot, markOfferBought, markOfferShown, offerDue, startupSlotTaken } from "../../constants/proOffer";
+import {
+  claimStartupSlot,
+  markOfferBought,
+  markOfferDismissed,
+  markOfferShown,
+  offerDue,
+  startupSlotTaken,
+} from "../../constants/proOffer";
 import { getProSessions } from "../../constants/proSessions";
 import { PRO_SALES_OPEN } from "../../constants/proWaitlist";
+import { FREE_CHATS_PER_DAY, PRO_CHATS_PER_DAY } from "../../constants/trainerAI";
 import { scaling } from "../../constants/useScaling";
 
 const ms = (n) => scaling().moderateScale(n);
@@ -34,13 +57,79 @@ const fmtMoney = (n, currency) => {
 
 // Counts down only to a REAL deadline from RevenueCat (welcome offer window
 // or an offering's ends_at). No deadline → no timer.
-const fmtLeft = (msLeft) => {
+const parts = (msLeft) => {
   const s = Math.max(0, Math.floor(msLeft / 1000));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const p = (n) => String(n).padStart(2, "0");
-  return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h > 0 ? `${h}:${p(m)}:${p(s % 60)}` : `${p(m)}:${p(s % 60)}`;
+  return [
+    [Math.floor(s / 86400), "DAYS"],
+    [Math.floor((s % 86400) / 3600), "HRS"],
+    [Math.floor((s % 3600) / 60), "MIN"],
+    [s % 60, "SEC"],
+  ];
 };
+const fmtDate = (t) => {
+  try {
+    return new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  } catch {
+    return "";
+  }
+};
+
+// Looks per offer theme (RevenueCat offering metadata "theme").
+const THEMES = {
+  default: {
+    hero: ["#FF8A4C", "#FF6B35", "#E8452C"],
+    cta: ["#FF8A4C", "#FF6B35", "#E8452C"],
+    ctaText: "#FFFFFF",
+    accent: "#FF6B35",
+  },
+  newyear: {
+    hero: ["#1E1B4B", "#5B21B6", "#BE185D"],
+    cta: ["#FDE68A", "#FBBF24", "#F59E0B"],
+    ctaText: "#3B1D00",
+    accent: "#7C3AED",
+    fireworks: true,
+  },
+};
+
+/** Gentle "breathing" + a light sweep across the main button. */
+function useCtaMotion(on) {
+  const pulse = useRef(new Animated.Value(0)).current;
+  const sweep = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!on) return;
+    let loops = [];
+    let cancelled = false;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .catch(() => false)
+      .then((reduce) => {
+        if (reduce || cancelled) return;
+        loops = [
+          Animated.loop(
+            Animated.sequence([
+              Animated.timing(pulse, { toValue: 1, duration: 900, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+              Animated.timing(pulse, { toValue: 0, duration: 900, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+            ]),
+          ),
+          Animated.loop(
+            Animated.sequence([
+              Animated.timing(sweep, { toValue: 1, duration: 1300, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+              Animated.delay(1400),
+              Animated.timing(sweep, { toValue: 0, duration: 0, useNativeDriver: true }),
+            ]),
+          ),
+        ];
+        loops.forEach((l) => l.start());
+      });
+    return () => {
+      cancelled = true;
+      loops.forEach((l) => l.stop());
+    };
+  }, [on, pulse, sweep]);
+  return {
+    scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.035] }),
+    sweepX: sweep.interpolate({ inputRange: [0, 1], outputRange: [-160, 420] }),
+  };
+}
 
 /**
  * Start-up dialog that puts Pro's best real offer in front of free users:
@@ -52,6 +141,7 @@ const fmtLeft = (msLeft) => {
  */
 export default function ProOfferDialog({ blocked = false }) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [data, setData] = useState(null); // { yearly, monthly, offer }
   const [state, setState] = useState("idle"); // idle | buying | done
   const [now, setNow] = useState(Date.now());
@@ -71,19 +161,24 @@ export default function ProOfferDialog({ blocked = false }) {
       tried.current = true;
       try {
         if (!PRO_SALES_OPEN || !purchasesAvailable() || isProActive()) return;
-        if (startupSlotTaken() || !offerDue()) return;
+        if (startupSlotTaken()) return;
         const plans = await getPlans();
         if (!alive || holdRef.current || isProActive() || !plans.length || startupSlotTaken()) return;
+        // A new coupon / sale (e.g. NEWYEAR2027) gets its own announcement.
+        const key = currentOffer.coupon || null;
+        if (!offerDue(Date.now(), key)) return;
         const yearly = plans.find((p) => p.months >= 12) || plans[0];
         const monthly = plans.find((p) => p.months === 1 && p !== yearly) || null;
         if (!claimStartupSlot()) return;
-        markOfferShown();
+        markOfferShown(Date.now(), key);
         shownAt.current = Date.now();
         setData({ yearly, monthly, offer: { ...currentOffer } });
         trackEvent("Pro Offer Shown", {
           trial: yearly.trialDays || 0,
           save_pct: yearly.savePct || 0,
           offer: currentOffer.reason,
+          coupon: currentOffer.coupon,
+          theme: currentOffer.theme,
           timer: !!currentOffer.endsAt,
         });
       } catch {}
@@ -104,6 +199,7 @@ export default function ProOfferDialog({ blocked = false }) {
   );
 
   const endsAt = data?.offer?.endsAt || null;
+  const motion = useCtaMotion(!!data && state === "idle");
   useEffect(() => {
     if (!endsAt) return;
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -114,12 +210,17 @@ export default function ProOfferDialog({ blocked = false }) {
   const { yearly, monthly, offer } = data;
   const visible = true;
   const busy = state === "buying";
+  const theme = THEMES[offer.theme] || THEMES.default;
+  const ny = offer.theme === "newyear";
   const trial = yearly.trialDays || 0;
   const per = yearly.months > 1 ? yearly.perMonthNumber : null;
   const perText = per ? fmtMoney(per, yearly.currency) : null;
-  // The anchor is the real monthly price × 12, shown only when it's higher.
-  const anchor =
-    monthly && yearly.months === 12 && monthly.priceNumber * 12 > yearly.priceNumber
+  // A Play offer price (coupon / sale) is shown with the normal price struck
+  // through; otherwise the anchor is the real monthly price × 12, if higher.
+  const intro = yearly.introPrice || null;
+  const anchor = intro
+    ? yearly.price
+    : monthly && yearly.months === 12 && monthly.priceNumber * 12 > yearly.priceNumber
       ? fmtMoney(monthly.priceNumber * 12, yearly.currency)
       : null;
   const left = endsAt ? endsAt - now : 0;
@@ -127,8 +228,16 @@ export default function ProOfferDialog({ blocked = false }) {
   const sessions = getProSessions().filter((s) => !s.hidden).length;
   const unit = yearly.months >= 12 ? "year" : yearly.months === 1 ? "month" : `${yearly.months} months`;
 
-  const pill = offer.banner || (trial ? "LAUNCH OFFER" : yearly.savePct ? "BEST VALUE" : "PUSHDAILY PRO");
-  const title = yearly.introLabel
+  const pill = ny
+    ? "🎆 New Year offer"
+    : offer.coupon
+    ? `Coupon ${offer.coupon} applied`
+    : offer.banner || (trial ? "LAUNCH OFFER" : yearly.savePct ? "BEST VALUE" : "PUSHDAILY PRO");
+  const title = ny && yearly.introLabel
+    ? "Start 2027 strong"
+    : ny && trial
+      ? `Start 2027 strong: ${trial} days free`
+      : yearly.introLabel
     ? `Pro at ${yearly.introLabel}`
     : trial
       ? `Try Pro free for ${trial} days`
@@ -137,18 +246,19 @@ export default function ProOfferDialog({ blocked = false }) {
         : "Unlock everything with Pro";
   const cta = busy ? "" : trial ? `Start my ${trial}-day free trial` : `Get Pro ${yearly.title.toLowerCase()}`;
   const terms = trial
-    ? `No charge today. Then ${yearly.price}/${unit}, renews automatically until you cancel. Cancel anytime in Google Play.`
+    ? `No charge today. Then ${yearly.introLabel ? `${yearly.introLabel}, then ` : ""}${yearly.price}/${unit}, renews automatically until you cancel. Cancel anytime in Google Play.`
     : `${yearly.introLabel ? `${yearly.introLabel}, then ` : ""}${yearly.price}/${unit}, renews automatically until you cancel. Cancel anytime in Google Play.`;
 
   const perks = [
     ["flame", "28-Day Fat Loss program", "Daily plan, meal ideas & reminders"],
-    ["chatbubbles", "Unlimited chats with Jack", "Your AI coach, any time"],
+    ["chatbubbles", `${PRO_CHATS_PER_DAY} chats a day with Jack`, `${Math.round(PRO_CHATS_PER_DAY / FREE_CHATS_PER_DAY)}× more than the free plan`],
     ["lock-open", sessions ? `All ${sessions} Pro sessions` : "Every Pro session", "No videos to unlock"],
-    ["sparkles", "No ads", "Train without interruptions"],
+    ["sparkles", "No ads", "AI progress report & Train today, ad-free"],
   ];
 
   const close = (how) => {
     if (busy) return;
+    markOfferDismissed();
     trackEvent("Pro Offer Closed", { how, seconds: Math.round((Date.now() - shownAt.current) / 1000) });
     setData(null);
   };
@@ -188,31 +298,53 @@ export default function ProOfferDialog({ blocked = false }) {
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={() => close("back")} statusBarTranslucent>
-      <View style={styles.backdrop}>
+      {/* Clear of the status and navigation bars; a tall card scrolls inside. */}
+      <View style={[styles.backdrop, { paddingTop: insets.top + ms(8), paddingBottom: insets.bottom + ms(8) }]}>
         <Pressable style={StyleSheet.absoluteFill} onPress={() => close("backdrop")} />
         <View style={styles.card}>
           {state === "done" ? (
             <View style={styles.done}>
+              <View style={StyleSheet.absoluteFill} pointerEvents="none">
+                <LottieView
+                  source={require("../../assets/animations/congrats.json")}
+                  autoPlay
+                  loop={false}
+                  style={StyleSheet.absoluteFill}
+                  resizeMode="cover"
+                />
+              </View>
               <View style={styles.doneIcon}>
                 <Ionicons name="checkmark" size={ms(34)} color="#FFFFFF" />
               </View>
               <Text style={styles.doneTitle}>You&apos;re Pro! 🎉</Text>
               <Text style={styles.doneSub}>Everything is unlocked. Start with Day 1 of the 28-Day Fat Loss program.</Text>
               <Pressable style={[styles.ctaWrap, styles.stretch]} onPress={() => setData(null)} accessibilityRole="button">
-                <LinearGradient colors={["#FF8A4C", "#FF6B35", "#E8452C"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.cta}>
-                  <Text style={styles.ctaText}>Let&apos;s go</Text>
+                <LinearGradient colors={theme.cta} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.cta}>
+                  <Text style={[styles.ctaText, { color: theme.ctaText }]}>Let&apos;s go</Text>
                 </LinearGradient>
               </Pressable>
             </View>
           ) : (
             <>
-              <LinearGradient colors={["#FF8A4C", "#FF6B35", "#E8452C"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
+              <ScrollView style={styles.scroll} bounces={false} showsVerticalScrollIndicator={false}>
+              <LinearGradient colors={theme.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
                 <View style={styles.glowA} />
                 <View style={styles.glowB} />
+                {theme.fireworks ? (
+                  <View style={StyleSheet.absoluteFill} pointerEvents="none">
+                    <LottieView
+                      source={require("../../assets/animations/fireworks.json")}
+                      autoPlay
+                      loop
+                      style={StyleSheet.absoluteFill}
+                      resizeMode="cover"
+                    />
+                  </View>
+                ) : null}
                 <View style={styles.heroTop}>
                   <View style={styles.pill}>
-                    <Ionicons name="diamond" size={ms(11)} color="#FF6B35" />
-                    <Text style={styles.pillText}>{String(pill).toUpperCase()}</Text>
+                    {ny ? null : <Ionicons name="diamond" size={ms(11)} color={theme.accent} />}
+                    <Text style={[styles.pillText, { color: theme.accent }]}>{String(pill).toUpperCase()}</Text>
                   </View>
                   <Pressable
                     onPress={() => close("x")}
@@ -228,20 +360,35 @@ export default function ProOfferDialog({ blocked = false }) {
                 <View style={styles.priceRow}>
                   {anchor ? <Text style={styles.anchor}>{anchor}</Text> : null}
                   <Text style={styles.price}>
-                    {yearly.price}
-                    <Text style={styles.priceUnit}> / {unit}</Text>
+                    {intro || yearly.price}
+                    <Text style={styles.priceUnit}>{intro ? ` first ${unit}` : ` / ${unit}`}</Text>
                   </Text>
-                  {yearly.savePct >= 10 ? (
+                  {offer.badge || yearly.savePct >= 10 ? (
                     <View style={styles.save}>
-                      <Text style={styles.saveText}>SAVE {yearly.savePct}%</Text>
+                      <Text style={styles.saveText}>{offer.badge ? String(offer.badge).toUpperCase() : `SAVE ${yearly.savePct}%`}</Text>
                     </View>
                   ) : null}
                 </View>
-                {perText ? <Text style={styles.perMonth}>Just {perText} a month</Text> : null}
+                {intro ? null : perText ? <Text style={styles.perMonth}>Just {perText} a month</Text> : null}
+                {offer.coupon ? (
+                  <View style={styles.couponChip}>
+                    <Ionicons name="pricetag" size={ms(12)} color="#FDE68A" />
+                    <Text style={styles.couponChipText}>
+                      Code <Text style={styles.couponCode}>{offer.coupon}</Text> applied
+                    </Text>
+                  </View>
+                ) : null}
                 {timerOn ? (
-                  <View style={styles.timer}>
-                    <Ionicons name="time-outline" size={ms(13)} color="#FFFFFF" />
-                    <Text style={styles.timerText}>Offer ends in {fmtLeft(left)}</Text>
+                  <View style={styles.countWrap} accessibilityLabel={`Offer ends ${fmtDate(endsAt)}`}>
+                    <Text style={styles.countLabel}>Offer ends {fmtDate(endsAt)}</Text>
+                    <View style={styles.countRow}>
+                      {parts(left).map(([n, label]) => (
+                        <View key={label} style={styles.countTile}>
+                          <Text style={styles.countNum}>{String(n).padStart(2, "0")}</Text>
+                          <Text style={styles.countUnit}>{label}</Text>
+                        </View>
+                      ))}
+                    </View>
                   </View>
                 ) : null}
               </LinearGradient>
@@ -259,18 +406,32 @@ export default function ProOfferDialog({ blocked = false }) {
                     <Ionicons name="checkmark-circle" size={ms(18)} color={colors.success} />
                   </View>
                 ))}
+              </View>
+              </ScrollView>
 
-                <Pressable
-                  style={[styles.ctaWrap, busy && { opacity: 0.85 }]}
-                  onPress={buy}
-                  disabled={busy}
-                  accessibilityRole="button"
-                  accessibilityLabel={cta || "Opening Google Play"}
-                >
-                  <LinearGradient colors={["#FF8A4C", "#FF6B35", "#E8452C"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.cta}>
-                    {busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.ctaText}>{cta}</Text>}
-                  </LinearGradient>
-                </Pressable>
+              {/* Always on screen: buy, terms and the way out. */}
+              <View style={styles.actions}>
+                <Animated.View style={{ transform: [{ scale: motion.scale }] }}>
+                  <Pressable
+                    style={[styles.ctaWrap, busy && { opacity: 0.85 }]}
+                    onPress={buy}
+                    disabled={busy}
+                    accessibilityRole="button"
+                    accessibilityLabel={cta || "Opening Google Play"}
+                  >
+                    <LinearGradient colors={theme.cta} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.cta}>
+                      {busy ? (
+                        <ActivityIndicator color={theme.ctaText} />
+                      ) : (
+                        <Text style={[styles.ctaText, { color: theme.ctaText }]}>{cta}</Text>
+                      )}
+                      <Animated.View
+                        pointerEvents="none"
+                        style={[styles.sweep, { transform: [{ translateX: motion.sweepX }, { rotate: "18deg" }] }]}
+                      />
+                    </LinearGradient>
+                  </Pressable>
+                </Animated.View>
                 <Text style={styles.terms}>{terms}</Text>
 
                 <View style={styles.links}>
@@ -298,7 +459,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: ms(20),
   },
+  scroll: { flexGrow: 0, flexShrink: 1 },
+  actions: { paddingHorizontal: ms(18), paddingBottom: ms(16) },
   card: {
+    flexShrink: 1,
     backgroundColor: colors.card,
     borderRadius: ms(24),
     overflow: "hidden",
@@ -380,7 +544,7 @@ const styles = StyleSheet.create({
     marginTop: ms(10),
   },
   timerText: { fontFamily: "OpenSans_700Bold", fontSize: ms(12), color: "#FFFFFF" },
-  body: { paddingHorizontal: ms(18), paddingTop: ms(14), paddingBottom: ms(16) },
+  body: { paddingHorizontal: ms(18), paddingTop: ms(14) },
   perk: { flexDirection: "row", alignItems: "center", gap: ms(12), paddingVertical: ms(7) },
   perkIcon: {
     width: ms(34),
@@ -393,6 +557,42 @@ const styles = StyleSheet.create({
   perkHead: { fontFamily: "OpenSans_700Bold", fontSize: ms(14), color: colors.textStrong },
   perkSub: { fontFamily: "OpenSans_500Medium", fontSize: ms(12), color: colors.textMuted, marginTop: ms(1) },
   stretch: { alignSelf: "stretch" },
+  sweep: {
+    position: "absolute",
+    top: -20,
+    bottom: -20,
+    left: 0,
+    width: ms(46),
+    backgroundColor: "rgba(255,255,255,0.35)",
+  },
+  couponChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: ms(5),
+    alignSelf: "flex-start",
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: "rgba(253,230,138,0.85)",
+    backgroundColor: "rgba(0,0,0,0.18)",
+    borderRadius: ms(8),
+    paddingHorizontal: ms(8),
+    paddingVertical: ms(4),
+    marginTop: ms(10),
+  },
+  couponChipText: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(12), color: "#FFFFFF" },
+  couponCode: { fontFamily: "OpenSans_800ExtraBold", color: "#FDE68A", letterSpacing: 0.8 },
+  countWrap: { marginTop: ms(12) },
+  countLabel: { fontFamily: "OpenSans_700Bold", fontSize: ms(11.5), color: "rgba(255,255,255,0.9)", marginBottom: ms(6) },
+  countRow: { flexDirection: "row", gap: ms(6) },
+  countTile: {
+    minWidth: ms(48),
+    alignItems: "center",
+    backgroundColor: "rgba(255,255,255,0.16)",
+    borderRadius: ms(10),
+    paddingVertical: ms(5),
+  },
+  countNum: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(18), color: "#FFFFFF" },
+  countUnit: { fontFamily: "OpenSans_700Bold", fontSize: ms(9), color: "rgba(255,255,255,0.8)", letterSpacing: 0.6 },
   ctaWrap: { marginTop: ms(14), borderRadius: ms(14), overflow: "hidden" },
   cta: { height: ms(52), alignItems: "center", justifyContent: "center", paddingHorizontal: ms(16) },
   ctaText: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(16), color: "#FFFFFF" },
@@ -408,7 +608,7 @@ const styles = StyleSheet.create({
   link: { fontFamily: "OpenSans_700Bold", fontSize: ms(13), color: colors.primary },
   linkMuted: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(13), color: colors.textMuted },
   dot: { color: colors.textMuted, fontSize: ms(13) },
-  done: { alignItems: "center", paddingHorizontal: ms(22), paddingVertical: ms(26) },
+  done: { alignItems: "center", paddingHorizontal: ms(22), paddingVertical: ms(26), overflow: "hidden" },
   doneIcon: {
     width: ms(64),
     height: ms(64),

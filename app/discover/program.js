@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, AppState, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
+import ProgramJourneySheet from "../../components/program/ProgramJourneySheet";
 import { colors, isDark } from "../../constants/colors";
 import { successHaptic, tapHaptic } from "../../constants/haptics";
 import { trackEvent } from "../../constants/mixpanel";
@@ -20,6 +21,7 @@ import {
   habitsFor,
   markStarted,
   PROGRAM_LEVEL,
+  programLocked,
   programState,
   remindersOn,
   repeatToday,
@@ -64,12 +66,14 @@ export default function ProgramScreen() {
   const refresh = useCallback(() => setTick((t) => t + 1), []);
   const [preview, setPreview] = useState(null); // a day from the calendar
   const [exercise, setExercise] = useState(null); // a move's how-to
+  const [journey, setJourney] = useState(true); // locked plan: its journey sheet
 
   // Fresh state on every visit (back from a workout) and when the app returns
   // to the foreground (a new day may have started).
   useFocusEffect(
     useCallback(() => {
       refresh();
+      setJourney(true);
     }, [refresh]),
   );
   useEffect(() => {
@@ -98,6 +102,26 @@ export default function ProgramScreen() {
           <Text style={styles.startText}>Go back</Text>
         </Pressable>
       </SafeAreaView>
+    );
+  }
+
+  // No Pro: the journey instead of the workouts. (Cards in Discover open the
+  // same sheet directly; this covers chat, notifications and the Workouts tab.)
+  if (programLocked(prog.key)) {
+    return (
+      <LinearGradient colors={prog.gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.screen, styles.center]}>
+        <Image source={prog.mark} style={styles.lockedMark} contentFit="contain" />
+        <ProgramJourneySheet
+          programKey={journey ? prog.key : null}
+          source="plan_screen"
+          onClose={(how) => {
+            setJourney(false);
+            if (how === "pro") return; // the plans open on top; back here reopens the sheet
+            if (router.canGoBack()) router.back();
+            else router.replace("/home");
+          }}
+        />
+      </LinearGradient>
     );
   }
 
@@ -815,6 +839,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.screen },
   center: { alignItems: "center", justifyContent: "center" },
   centerText: { textAlign: "center" },
+  lockedMark: { width: ms(120), height: ms(120) },
   pressed: { opacity: 0.88 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 8 },
   iconBtn: {

@@ -17,10 +17,18 @@ import { Logger } from "./Logger";
 export const ENTITLEMENT = "pro";
 const CACHE_KEY = "pro_status_v1";
 
-const API_KEY = Platform.select({
-  android: process.env.EXPO_PUBLIC_RC_ANDROID_KEY,
-  ios: process.env.EXPO_PUBLIC_RC_IOS_KEY,
-});
+// Dummy purchases while developing: with EXPO_PUBLIC_RC_TEST_KEY (the key of
+// RevenueCat's Test Store) in .env, buying shows a "succeed / fail / cancel"
+// popup instead of Google Play. Debug builds only: a release build must never
+// use it (RevenueCat stops the app if it does), so __DEV__ removes it there.
+const TEST_STORE_KEY = __DEV__ ? process.env.EXPO_PUBLIC_RC_TEST_KEY : null;
+const API_KEY =
+  TEST_STORE_KEY ||
+  Platform.select({
+    android: process.env.EXPO_PUBLIC_RC_ANDROID_KEY,
+    ios: process.env.EXPO_PUBLIC_RC_IOS_KEY,
+  });
+if (TEST_STORE_KEY) Logger.log("[Pro] TEST STORE: purchases are simulated, no money moves");
 
 let Purchases = null;
 try {
@@ -326,16 +334,106 @@ const firstPaywallSeen = () => {
   }
 };
 
+// ── Coupons ────────────────────────────────────────────────────────────────
+// A coupon is a RevenueCat offering whose metadata names it:
+//   { "coupon": "LAUNCH40",          code users type (or applied for everyone
+//     "auto": true,                   with "auto": true, no typing needed)
+//     "play_offer": "launch40",       Google Play offer id on the base plan
+//     "badge": "40% OFF", "banner": "Launch coupon", "theme": "newyear",
+//     "ends_at": "2027-01-31T23:59:00+05:30" }
+// The discount itself is a real Google Play offer (Play Console → base plan
+// → Add offer, tagged rc-ignore-offer so only coupon holders get it). Play
+// only returns offers this Google account is eligible for, so a coupon can
+// never sell a price Play wouldn't charge.
+const COUPON_KEY = "pro_coupon_v1";
+const MAX_CODE = 24;
+export const normalizeCoupon = (code) =>
+  String(code || "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, "")
+    .slice(0, MAX_CODE);
+
+export const savedCoupon = () => {
+  try {
+    return normalizeCoupon(storage()?.getItemSync(COUPON_KEY)) || null;
+  } catch {
+    return null;
+  }
+};
+const saveCoupon = (code) => {
+  try {
+    storage()?.setItemSync(COUPON_KEY, code);
+  } catch {}
+};
+export const clearCoupon = () => {
+  try {
+    storage()?.setItemSync(COUPON_KEY, "");
+  } catch {}
+};
+
+const metaEndsAt = (meta) => {
+  const t = meta?.ends_at ? Date.parse(meta.ends_at) : NaN;
+  return Number.isFinite(t) ? t : null;
+};
+const live = (o) => {
+  const end = metaEndsAt(o?.metadata);
+  return !!o && (end === null || end > Date.now());
+};
+/** Pure: the live coupon offering for `code` (or the auto one), or null. */
+export const couponOffering = (all, code) => {
+  const list = Object.values(all || {});
+  if (code) return list.find((o) => live(o) && normalizeCoupon(o.metadata?.coupon) === code) || null;
+  return list.find((o) => live(o) && o.metadata?.auto === true && normalizeCoupon(o.metadata?.coupon)) || null;
+};
+
+/**
+ * Whether Google Play really has the offering's `play_offer` for this account.
+ * It doesn't when the offer is inactive, or the account isn't eligible.
+ */
+const playOfferLive = (offering) => {
+  const id = offering?.metadata?.play_offer;
+  if (typeof id !== "string") return true;
+  return (offering.availablePackages || []).some((pkg) =>
+    (pkg.product?.subscriptionOptions || []).some((o) => String(o?.id || "").split(":")[1] === id),
+  );
+};
+
 const chooseOffering = (offerings) => {
   const all = offerings?.all || {};
   if (status.wasPro && !status.active && all.winback) return { offering: all.winback, reason: "winback", endsAt: null };
+  const typed = savedCoupon();
+  const mine = typed ? couponOffering(all, typed) : null;
+  if (typed && !mine) clearCoupon(); // expired or removed in the dashboard
+  if (mine) return { offering: mine, reason: "coupon", endsAt: null, coupon: typed };
   const welcomeEnds = firstPaywallSeen() + WELCOME_MINUTES * 60000;
   if (all.welcome && Date.now() < welcomeEnds) return { offering: all.welcome, reason: "welcome", endsAt: welcomeEnds };
+  const auto = couponOffering(all, null);
+  // No festive look or countdown without a real discount behind it.
+  if (auto && playOfferLive(auto)) return { offering: auto, reason: "coupon", endsAt: null, coupon: normalizeCoupon(auto.metadata.coupon) };
   return { offering: offerings?.current, reason: "default", endsAt: null };
 };
 
-/** Offer info for the paywall: { reason, banner, badge, endsAt (ms) } */
-export let currentOffer = { reason: "default", banner: null, badge: null, endsAt: null };
+/**
+ * Pure: false when a package promises one length but Google Play bills
+ * another (a "yearly" base plan created with a monthly billing period would
+ * charge the yearly price every month). Such a plan is never sold.
+ */
+export function packagePeriodOk(pkg) {
+  const months = monthsIn(pkg?.product?.subscriptionPeriod);
+  if (!months) return true; // unknown period: nothing to compare
+  const ok =
+    pkg.packageType === "ANNUAL" ? months === 12 : pkg.packageType === "MONTHLY" ? months === 1 : true;
+  if (!ok) {
+    Logger.warn(
+      `[Pro] ${pkg.product?.identifier} is hidden: package ${pkg.packageType}, but Google Play bills every ${pkg.product?.subscriptionPeriod}. Fix the base plan in Play Console.`,
+    );
+  }
+  return ok;
+}
+
+/** Offer info for the paywall: { reason, banner, badge, endsAt (ms), coupon, theme } */
+export let currentOffer = { reason: "default", banner: null, badge: null, endsAt: null, coupon: null, theme: null };
 
 /**
  * How the last getPlans() went: "ok", "none" (RevenueCat answered but has no
@@ -365,16 +463,31 @@ export async function getPlans() {
             ? "Welcome offer"
             : chosen.reason === "winback"
               ? "Welcome back offer"
-              : null,
+              : chosen.reason === "coupon"
+                ? "Coupon applied"
+                : null,
       badge: typeof meta.badge === "string" ? meta.badge.slice(0, 16) : null,
       endsAt,
+      coupon: chosen.coupon || null,
+      // Festive look for the dialog / paywall, e.g. "newyear" (metadata "theme").
+      theme: typeof meta.theme === "string" ? meta.theme.slice(0, 20) : null,
     };
-    const pkgs = chosen.offering?.availablePackages || [];
+    const playOffer = typeof meta.play_offer === "string" ? meta.play_offer : null;
+    const pkgs = (chosen.offering?.availablePackages || []).filter(packagePeriodOk);
+    // Debug only: what the store really bills, to catch a wrong base plan.
+    for (const { identifier, packageType, product: d } of chosen.offering?.availablePackages || []) {
+      Logger.log("[Pro] plan", identifier, packageType, d?.identifier, d?.subscriptionPeriod, d?.priceString);
+    }
     const plans = pkgs
       .map((pkg) => {
         const p = pkg.product || {};
         const months = monthsIn(p.subscriptionPeriod) || (pkg.packageType === "ANNUAL" ? 12 : 1);
-        const free = p.defaultOption?.freePhase || (p.introPrice?.price === 0 ? p.introPrice : null);
+        // The coupon's Google Play offer, if Play offers it to this account.
+        const couponOpt = playOffer
+          ? (p.subscriptionOptions || []).find((o) => String(o?.id || "").split(":")[1] === playOffer) || null
+          : null;
+        const opt = couponOpt || p.defaultOption;
+        const free = opt?.freePhase || (p.introPrice?.price === 0 ? p.introPrice : null);
         const trialDays = free?.billingPeriod?.unit === "DAY"
           ? free.billingPeriod.value
           : free?.billingPeriod?.unit === "WEEK"
@@ -384,7 +497,7 @@ export async function getPlans() {
               : 0;
         // A discounted first period from a Play offer (welcome / festive /
         // win-back), e.g. "₹89 for the first month".
-        const intro = p.defaultOption?.introPhase;
+        const intro = opt?.introPhase;
         const introPrice = intro?.price?.formatted || null;
         const introCycles = intro?.billingCycleCount || 1;
         const introUnit = intro?.billingPeriod?.unit; // DAY | WEEK | MONTH | YEAR
@@ -403,6 +516,9 @@ export async function getPlans() {
           introLabel: introPrice
             ? `${introPrice} for the first ${introValue > 1 ? `${introValue} ` : ""}${String(introUnit || "MONTH").toLowerCase()}${introValue > 1 ? "s" : ""}`
             : null,
+          // Bought with purchaseSubscriptionOption so Play charges the offer.
+          option: couponOpt,
+          couponApplied: chosen.reason === "coupon" && (!playOffer || !!couponOpt),
         };
       })
       .filter((x) => x.price);
@@ -412,6 +528,9 @@ export async function getPlans() {
         monthly && plan.months > 1 && monthly.priceNumber
           ? Math.round((1 - plan.perMonthNumber / monthly.priceNumber) * 100)
           : 0;
+      // Money saved over the plan's length against paying monthly.
+      plan.monthlyTotal = plan.savePct > 0 ? monthly.priceNumber * plan.months : 0;
+      plan.saveAmount = plan.monthlyTotal ? plan.monthlyTotal - plan.priceNumber : 0;
     }
     plansStatus = plans.length ? "ok" : "none";
     return plans.sort((a, b) => b.months - a.months);
@@ -434,6 +553,20 @@ const ERR_CANCELLED = "1";
 const ERR_ALREADY_OWNED = "6";
 const ERR_PENDING = "20";
 
+/** What went wrong, in words the user can act on. Debug builds add the store's own reason. */
+const purchaseErrorText = (code, e) => {
+  const text =
+    code === "10" || code === "35"
+      ? "You seem to be offline. Check your connection and try again."
+      : code === "3"
+        ? "Purchases aren't allowed on this device or Google account."
+        : code === "5"
+          ? "This plan isn't available for your Google account right now. Please try again later."
+          : "The purchase couldn't be completed.";
+  const why = __DEV__ ? `\n\n[debug ${code}] ${e?.underlyingErrorMessage || e?.message || e}` : "";
+  return `${text} You have not been charged.${why}`;
+};
+
 let buying = null;
 export function purchasePlan(plan) {
   // A second tap while Google Play's sheet is opening must not start a
@@ -445,7 +578,9 @@ export function purchasePlan(plan) {
 async function doPurchase(plan) {
   if (!plan?.pkg || !(await ready())) return { error: "Purchases are not available right now." };
   try {
-    const { customerInfo } = await Purchases.purchasePackage(plan.pkg);
+    const { customerInfo } = plan.option
+      ? await Purchases.purchaseSubscriptionOption(plan.option)
+      : await Purchases.purchasePackage(plan.pkg);
     setStatus(fromCustomerInfo(customerInfo));
     return status.active ? { ok: true } : { pending: true };
   } catch (e) {
@@ -464,9 +599,43 @@ async function doPurchase(plan) {
         if (status.active) return { ok: true, restored: true };
       } catch {}
     }
-    Logger.log("[Pro] purchase failed:", code, String(e?.message || e));
-    return { error: "The purchase couldn't be completed. You have not been charged." };
+    Logger.log("[Pro] purchase failed:", code, String(e?.message || e), String(e?.underlyingErrorMessage || ""));
+    return { error: purchaseErrorText(code, e) };
   }
+}
+
+/**
+ * Applies a typed coupon code. Returns { ok, plans } or { error }.
+ * The code must match a live coupon offering AND give this Google account a
+ * real discount; otherwise nothing changes.
+ */
+export async function applyCoupon(code) {
+  const c = normalizeCoupon(code);
+  if (!c) return { error: "Enter a coupon code." };
+  if (!(await ready())) return { error: "Coupons aren't available right now." };
+  let offerings;
+  try {
+    offerings = await Purchases.getOfferings();
+  } catch {
+    return { error: "Couldn't check the coupon. Check your connection and try again." };
+  }
+  if (!couponOffering(offerings?.all, c)) return { error: "This coupon isn't valid or has expired." };
+  const before = savedCoupon();
+  saveCoupon(c);
+  const plans = await getPlans();
+  if (!plans.some((p) => p.couponApplied)) {
+    if (before) saveCoupon(before);
+    else clearCoupon();
+    await getPlans(); // back to the previous prices
+    return { error: "This coupon can't be used with your Google account. It may be for new subscribers only." };
+  }
+  return { ok: true, plans };
+}
+
+/** Removes a typed coupon (an automatic one stays). */
+export async function removeCoupon() {
+  clearCoupon();
+  return getPlans();
 }
 
 /** Restores purchases made with this store account. */

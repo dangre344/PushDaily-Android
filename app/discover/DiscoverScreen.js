@@ -1,6 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useIsFocused } from "@react-navigation/native";
 import { Image } from "expo-image";
+import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import { memo, useEffect, useMemo, useState } from "react";
 import {
@@ -26,12 +27,13 @@ import {
   MAX_CUSTOM_WORKOUTS,
   onCustomWorkoutsChange,
 } from "../../constants/customWorkouts";
-import { planMeta } from "../../constants/programs";
+import { getProgram, planMeta, programLocked } from "../../constants/programs";
 import { getSections, listingParams, planForLevel, search } from "../../constants/discover";
 import { selectionHaptic, tapHaptic } from "../../constants/haptics";
 import { trackEvent } from "../../constants/mixpanel";
 import { isProActive, onProChange } from "../../constants/pro";
 import { hasAccess, isProPlan } from "../../constants/proAccess";
+import ProgramJourneySheet from "../../components/program/ProgramJourneySheet";
 import PosterShade, { posterShadow } from "../../components/discover/PosterShade";
 import { useUser } from "../../constants/UserContext";
 import { scaling } from "../../constants/useScaling";
@@ -85,6 +87,7 @@ const TAG = {
   free: { icon: "gift", color: "#047857", bg: "#ECFDF5" },
   pro: { icon: "lock-closed", color: colors.primary, bg: colors.primarySoft },
   ready: { icon: "play-circle", color: "#0369A1", bg: "#E0F2FE" },
+  trending: { icon: "flame", color: "#FFFFFF", bg: "#E11D48" },
 };
 const LockTag = ({ lock }) => {
   if (!lock) return null;
@@ -163,6 +166,49 @@ function Section({ section, onOpen, lockOf, tick, first, onSeeAll }) {
         )}
       />
     </View>
+  );
+}
+
+// ── The featured plan: one wide card above the sections ─────────────────────
+// 28-Day Fat Loss: for Pro members (or during Pro's free trial). Videos never
+// unlock it; without Pro a tap opens its journey sheet.
+const FEATURED = "fatloss";
+const TRENDING = { kind: "trending", label: "Trending" };
+
+function FeaturedPlan({ onOpen }) {
+  const item = { kind: "plan", key: FEATURED };
+  const prog = getProgram(FEATURED);
+  if (!prog) return null;
+  const meta = programLocked(FEATURED) ? "See your 28-day journey" : planMeta(item);
+  return (
+    <Pressable
+      onPress={() => onOpen(item, "featured")}
+      style={({ pressed }) => [styles.featured, pressed && styles.pressed]}
+      accessibilityRole="button"
+      accessibilityLabel={`Trending: ${prog.title}. ${prog.headline}. ${meta}`}
+    >
+      <LinearGradient colors={prog.gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.featuredIn}>
+        <View style={styles.featuredText}>
+          <View style={styles.trendPill}>
+            <Ionicons name="flame" size={ms(12)} color="#E11D48" />
+            <Text style={styles.trendText}>TRENDING</Text>
+          </View>
+          <Text style={styles.featuredTitle} numberOfLines={1} adjustsFontSizeToFit>
+            {prog.title}
+          </Text>
+          <Text style={styles.featuredSub} numberOfLines={2}>
+            {prog.headline} · {prog.minutesLabel}
+          </Text>
+          <View style={styles.featuredCta}>
+            <Text style={styles.featuredCtaText} numberOfLines={1}>
+              {meta}
+            </Text>
+            <Ionicons name="arrow-forward" size={ms(14)} color="#BE123C" />
+          </View>
+        </View>
+        <Image source={prog.poster} style={styles.featuredPhoto} contentFit="cover" contentPosition="top" transition={150} />
+      </LinearGradient>
+    </Pressable>
   );
 }
 
@@ -294,6 +340,7 @@ export default function DiscoverScreen() {
   const { user } = useUser() || {};
   const level = user?.experience || "Beginner";
   const [query, setQuery] = useState("");
+  const [journey, setJourney] = useState(null); // { key, via }: a locked Pro plan
   const [custom, setCustom] = useState(getCustomWorkouts);
   const sections = useMemo(() => getSections(), []);
   // Re-render lock tags when Pro changes, after a video unlock, and on focus.
@@ -304,7 +351,7 @@ export default function DiscoverScreen() {
   }, [isFocused]);
   // No Free / Pro / lock tags on cards: a Pro session simply asks for a short
   // video at Start (see workoutlisting).
-  const lockOf = () => null;
+  const lockOf = (item) => (item.key === FEATURED && item.kind === "plan" ? TRENDING : null);
 
   useEffect(() => onCustomWorkoutsChange(() => setCustom(getCustomWorkouts())), []);
   useEffect(() => {
@@ -353,7 +400,8 @@ export default function DiscoverScreen() {
       Keyboard.dismiss();
       tapHaptic();
       trackEvent("Beginner Plan Opened", { plan: item.key, via, searched: !!q, ...meta });
-      router.push({ pathname: "/discover/program", params: { key: item.key } });
+      if (programLocked(item.key)) setJourney({ key: item.key, via });
+      else router.push({ pathname: "/discover/program", params: { key: item.key } });
       return;
     }
     const plan = item.kind === "program" ? planForLevel(item, level) : item;
@@ -489,6 +537,7 @@ export default function DiscoverScreen() {
 
         {!q ? (
           <View>
+            <FeaturedPlan onOpen={openItem} />
             {sections.map((sec, i) => (
               <Section
                 key={sec.id}
@@ -548,6 +597,11 @@ export default function DiscoverScreen() {
         )}
       </ScrollView>
 
+      <ProgramJourneySheet
+        programKey={journey?.key || null}
+        source={`discover_${journey?.via || ""}`}
+        onClose={() => setJourney(null)}
+      />
     </View>
   );
 }
@@ -572,6 +626,41 @@ const styles = StyleSheet.create({
     borderColor: colors.hairline,
   },
   searchInput: { flex: 1, fontFamily: "OpenSans_500Medium", fontSize: ms(14), color: colors.text, paddingVertical: 0 },
+
+  featured: { marginHorizontal: 16, marginTop: 8, marginBottom: 12, borderRadius: 20, ...posterShadow },
+  featuredIn: { flexDirection: "row", alignItems: "center", borderRadius: 20, overflow: "hidden", padding: 16, gap: 8 },
+  featuredText: { flex: 1, alignItems: "flex-start" },
+  trendPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  trendText: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(10.5), color: "#E11D48", letterSpacing: 0.8 },
+  featuredTitle: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(21), color: "#FFFFFF", marginTop: 8 },
+  featuredSub: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(12.5), color: "#FFE4E6", marginTop: 2 },
+  featuredCta: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 12,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 999,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+  },
+  featuredCtaText: { flexShrink: 1, fontFamily: "OpenSans_700Bold", fontSize: ms(12.5), color: "#BE123C" },
+  featuredPhoto: {
+    width: ms(112),
+    aspectRatio: 1,
+    borderRadius: 16,
+    borderWidth: 2,
+    borderColor: "rgba(255,255,255,0.85)",
+    backgroundColor: "#FFFFFF",
+  },
 
   section: { marginTop: 12 },
   sectionFirst: { marginTop: 6 },

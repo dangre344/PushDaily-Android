@@ -16,18 +16,25 @@ const MSG_ERROR =
   "Hmm, I couldn't reach my brain just now 🤔 Please check your connection and try again.";
 const MSG_BUSY =
   "I'm getting a lot of questions right now 😅 Please try again in a moment.";
+// Pro's daily chat allowance. Must match PRO_DAILY_CAP in
+// server/trainer-worker/worker.js (the Worker enforces it).
+export const PRO_CHATS_PER_DAY = 150;
+export const FREE_CHATS_PER_DAY = 5;
+
 export const MSG_DAILY_LIMIT =
-  "That's today's free chat used up 💪 Go Pro for unlimited chat with Jack, or come back tomorrow.";
+  `That's today's free chat used up 💪 Go Pro for ${PRO_CHATS_PER_DAY} chats a day with Jack, or come back tomorrow.`;
+const MSG_PRO_LIMIT =
+  `You've used all ${PRO_CHATS_PER_DAY} of today's Pro chats 💪 Jack will be ready again tomorrow.`;
 
 // ── Config ──────────────────────────────────────────────────────────────────
 // Single source of truth for the endpoint lives in constants/api.js. No LLM or
 // database keys exist in the app — the Worker holds them all server-side.
 
 // Tunables (could later be driven by Firebase Remote Config without an update).
-// Free plan: 5 answers a day, +3 per rewarded video, up to 15. Pro: unlimited
-// (the Worker still applies a high abuse cap). The Worker enforces the same
+// Free plan: 5 answers a day, +3 per rewarded video, up to 15. Pro:
+// PRO_CHATS_PER_DAY a day. The Worker enforces the same
 // numbers for signed-in users, so changing them here alone isn't enough.
-const FREE_AI_PER_DAY = 5;
+const FREE_AI_PER_DAY = FREE_CHATS_PER_DAY;
 const REWARD_GRANT = 3;
 const HARD_CAP = 15;
 const TIMEOUT_MS = 20000;
@@ -144,7 +151,8 @@ export const askTrainer = async (text, user) => {
     const r = await callWorker(text, user);
     if (r.quota) return { source: "busy", text: MSG_BUSY };
     if (r.proRequired) return { status: "pro_required", feature: r.proRequired };
-    if (r.limit) return { status: "limit_pro", text: MSG_DAILY_LIMIT };
+    // A Pro member at the daily allowance: a plain note, not a Pro pitch.
+    if (r.limit) return pro || r.pro ? { source: "limit", text: MSG_PRO_LIMIT } : { status: "limit_pro", text: MSG_DAILY_LIMIT };
     if (!pro) await markUsed();
     return { source: "ai", text: r.text };
   } catch (e) {

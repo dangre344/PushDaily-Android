@@ -1,3 +1,4 @@
+import { authHeaders } from "./auth";
 import { Logger } from "./Logger";
 
 // ─── Backend client ───────────────────────────────────────────────────────────
@@ -31,6 +32,8 @@ export const callBackend = async (mode, payload = {}, timeoutMs = 12000) => {
       headers: {
         "Content-Type": "application/json",
         "X-App-Token": APP_TOKEN,
+        // AI features are counted per user, so they carry the sign-in token.
+        ...(mode === "analyze-label" ? await authHeaders() : null),
       },
       body: JSON.stringify({ mode, ...payload }),
       signal: ctrl.signal,

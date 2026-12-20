@@ -15,6 +15,7 @@ import { recordVideo, resetVideos, videosWatched } from "../../constants/proAcce
 import { getProSessions } from "../../constants/proSessions";
 import { preloadRewarded, showRewardedForUnlock } from "../../constants/rewardedUnlock";
 import { scaling } from "../../constants/useScaling";
+import { useTrialPlan } from "./useTrialPlan";
 
 const ms = (n) => scaling().moderateScale(n);
 const BLUE = "#0284C7";
@@ -29,6 +30,7 @@ export default function ProUnlockSheet({ session, onClose, onUnlocked, source = 
   const insets = useSafeAreaInsets();
   const [state, setState] = useState("idle"); // idle | loading | done | no_fill | closed
   const visible = !!session;
+  const trialDays = useTrialPlan(visible)?.trialDays || 0;
   // The video loop stops if the sheet is closed (Android back) between videos.
   const open = useRef(false);
   useEffect(() => {
@@ -211,9 +213,9 @@ export default function ProUnlockSheet({ session, onClose, onUnlocked, source = 
                     <Ionicons name="diamond" size={ms(17)} color="#FF6B35" />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.proTitle}>{PRO_SALES_OPEN ? "Go Pro · no videos" : "Pro · coming soon"}</Text>
+                    <Text style={styles.proTitle}>{trialDays ? `Try Pro free for ${trialDays} days` : PRO_SALES_OPEN ? "Go Pro · no videos" : "Pro · coming soon"}</Text>
                     <Text style={styles.proSub}>
-                      {PRO_SALES_OPEN ? `All ${total} sessions · unlimited Jack · no ads` : "Pre-register free for early access"}
+                      {PRO_SALES_OPEN ? `All ${total} sessions · more Jack chats · no ads` : "Pre-register free for early access"}
                     </Text>
                   </View>
                   <Ionicons name="arrow-forward" size={ms(18)} color="#FFFFFF" />

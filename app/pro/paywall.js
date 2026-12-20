@@ -1,5 +1,6 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Image } from "expo-image";
+import LottieView from "lottie-react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -23,6 +24,7 @@ import { colors } from "../../constants/colors";
 import { selectionHaptic, successHaptic, tapHaptic } from "../../constants/haptics";
 import { setUserProperties, setUserPropertiesOnce, trackEvent } from "../../constants/mixpanel";
 import {
+  applyCoupon,
   currentOffer,
   getPlans,
   isProActive,
@@ -30,7 +32,9 @@ import {
   plansStatus,
   purchasePlan,
   purchasesAvailable,
+  removeCoupon,
   restorePro,
+  savedCoupon,
 } from "../../constants/pro";
 import { getProSessions } from "../../constants/proSessions";
 import {
@@ -41,6 +45,7 @@ import {
   WAITLIST_PLANS,
   waitlistEntry,
 } from "../../constants/proWaitlist";
+import { FREE_CHATS_PER_DAY, PRO_CHATS_PER_DAY } from "../../constants/trainerAI";
 import { useUser } from "../../constants/UserContext";
 import { scaling } from "../../constants/useScaling";
 
@@ -53,11 +58,11 @@ const PRIVACY_URL = process.env.EXPO_PUBLIC_PRIVACY_URL || "";
 // Free vs Pro. A string is a partial allowance; true/false = ✅ / ❌.
 const COMPARE = [
   { label: "All standard workouts", free: true, pro: true },
-  { label: "Custom workouts & reports", free: true, pro: true },
+  { label: "Custom plans & reports", free: true, pro: true },
+  { label: "28-Day Fat Loss", free: false, pro: true },
   { label: "Pro sessions", free: "Video unlock", pro: true },
-  { label: "Chat with Jack", free: "5 / day", pro: "Unlimited" },
+  { label: "Chat with Jack", free: `${FREE_CHATS_PER_DAY} / day`, pro: `${PRO_CHATS_PER_DAY} / day` },
   { label: "Diet & meal guidance", free: false, pro: true },
-  { label: "AI food scan", free: "1 / day", pro: "Unlimited" },
   { label: "Ad-free", free: false, pro: true },
 ];
 
@@ -69,7 +74,7 @@ const fmtMoney = (n, currency) => {
   }
 };
 
-// "1d 04:12:09" / "42:10" — only ever counts down to a REAL deadline.
+// "20d 9h" / "4:12:09" / "42:10" — only ever counts down to a REAL deadline.
 const fmtLeft = (msLeft) => {
   const s = Math.max(0, Math.floor(msLeft / 1000));
   const d = Math.floor(s / 86400);
@@ -77,7 +82,7 @@ const fmtLeft = (msLeft) => {
   const m = Math.floor((s % 3600) / 60);
   const sec = s % 60;
   const p = (n) => String(n).padStart(2, "0");
-  return d > 0 ? `${d}d ${p(h)}:${p(m)}:${p(sec)}` : h > 0 ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
+  return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
 };
 
 const Cell = ({ v, pro }) =>
@@ -99,6 +104,11 @@ export default function PaywallScreen() {
   const [selected, setSelected] = useState(null);
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  // Coupon code entry (closed until "Have a coupon code?" is tapped).
+  const [couponOpen, setCouponOpen] = useState(false);
+  const [couponCode, setCouponCode] = useState("");
+  const [couponBusy, setCouponBusy] = useState(false);
+  const [couponError, setCouponError] = useState(null);
   const [pro, setPro] = useState(isProActive);
   const [offer, setOffer] = useState(null);
   const [now, setNow] = useState(Date.now());
@@ -116,6 +126,9 @@ export default function PaywallScreen() {
   const [note, setNote] = useState(() => waitlistEntry()?.note || "");
   const [kbOpen, setKbOpen] = useState(false);
   const scrollRef = useRef(null);
+  // Height of the bar at the bottom, so the list above can scroll clear of it.
+  const [barH, setBarH] = useState(ms(170));
+  const onBarLayout = (e) => setBarH(Math.ceil(e.nativeEvent.layout.height));
   useEffect(() => {
     const a = Keyboard.addListener("keyboardDidShow", () => setKbOpen(true));
     const b = Keyboard.addListener("keyboardDidHide", () => setKbOpen(false));
@@ -222,6 +235,37 @@ export default function PaywallScreen() {
     }
   };
 
+  const showPlans = (p) => {
+    setPlans(p);
+    setOffer({ ...currentOffer });
+    setSelected((s) => (p.some((x) => x.id === s) ? s : p[0]?.id || null));
+  };
+
+  const submitCoupon = async () => {
+    if (couponBusy) return;
+    Keyboard.dismiss();
+    setCouponBusy(true);
+    setCouponError(null);
+    const res = await applyCoupon(couponCode);
+    setCouponBusy(false);
+    if (res.ok) {
+      successHaptic();
+      showPlans(res.plans);
+      setCouponOpen(false);
+      setCouponCode("");
+      trackEvent("Coupon Applied", { code: currentOffer.coupon, source: String(source) });
+    } else {
+      setCouponError(res.error);
+      trackEvent("Coupon Rejected", { code: String(couponCode).trim().toUpperCase().slice(0, 24) });
+    }
+  };
+
+  const dropCoupon = async () => {
+    tapHaptic();
+    trackEvent("Coupon Removed", { code: offer?.coupon });
+    showPlans(await removeCoupon());
+  };
+
   const restore = async () => {
     if (restoring) return;
     setRestoring(true);
@@ -272,7 +316,7 @@ export default function PaywallScreen() {
             <Ionicons name="trophy" size={ms(40)} color="#FFFFFF" />
           </LinearGradient>
           <Text style={styles.doneTitle}>You&apos;re Pro! 🎉</Text>
-          <Text style={styles.doneSub}>Every session unlocked. No ads. Unlimited Jack.</Text>
+          <Text style={styles.doneSub}>Every session unlocked. No ads. {PRO_CHATS_PER_DAY} chats a day with Jack.</Text>
           <Pressable style={[styles.cta, { alignSelf: "stretch" }]} onPress={close} accessibilityRole="button">
             <Text style={styles.ctaText}>Let&apos;s go</Text>
           </Pressable>
@@ -282,6 +326,7 @@ export default function PaywallScreen() {
   }
 
   const trial = plan?.trialDays > 0 ? plan.trialDays : 0;
+  const yearlySave = plans?.find((p) => p.months === 12 && p.saveAmount > 0) || null;
   const period = (p) => (p.months >= 12 ? "/year" : p.months === 1 ? "/month" : ` every ${p.months} months`);
   const ctaLabel = !available
     ? "Coming soon"
@@ -298,7 +343,7 @@ export default function PaywallScreen() {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <ScrollView
         ref={scrollRef}
-        contentContainerStyle={{ paddingBottom: ms(kbOpen ? 24 : 170) }}
+        contentContainerStyle={{ paddingBottom: kbOpen ? ms(24) : barH + ms(16) }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
@@ -321,8 +366,10 @@ export default function PaywallScreen() {
                 <Ionicons name="close" size={ms(20)} color="#FFFFFF" />
               </Pressable>
             </View>
-            <Text style={styles.heroTitle}>Unlock all {sessionCount} sessions</Text>
-            <Text style={styles.heroSub}>Unlimited Jack · diet guidance · no ads</Text>
+            <Text style={styles.heroTitle}>
+              {trial ? `Try Pro free for ${trial} days` : `Unlock all ${sessionCount} sessions`}
+            </Text>
+            <Text style={styles.heroSub}>{PRO_CHATS_PER_DAY} Jack chats a day · diet guidance · no ads</Text>
             {presale ? (
               <Text style={styles.heroSoon}>We&apos;re launching Pro soon. Pre-register free and be the first to know.</Text>
             ) : null}
@@ -348,10 +395,25 @@ export default function PaywallScreen() {
 
         {/* ── Live offer (real deadline only) ── */}
         {offer?.banner || endsAt ? (
-          <View style={styles.offer}>
-            <Ionicons name="pricetag" size={ms(16)} color="#FFFFFF" />
+          <View style={[styles.offer, offer?.coupon && styles.offerCoupon, offer?.theme === "newyear" && styles.offerNewYear]}>
+            {offer?.theme === "newyear" ? (
+              <View style={StyleSheet.absoluteFill} pointerEvents="none">
+                <LottieView
+                  source={require("../../assets/animations/fireworks.json")}
+                  autoPlay
+                  loop
+                  style={StyleSheet.absoluteFill}
+                  resizeMode="cover"
+                />
+              </View>
+            ) : null}
+            <Ionicons name={offer?.coupon ? "checkmark-circle" : "pricetag"} size={ms(16)} color="#FFFFFF" />
             <Text style={styles.offerText} numberOfLines={1}>
-              {offer?.banner || "Limited offer"}
+              {offer?.theme === "newyear"
+                ? "🎆 New Year"
+                : offer?.coupon
+                  ? `Coupon ${offer.coupon} applied`
+                  : offer?.banner || "Limited offer"}
               {offer?.badge ? ` · ${offer.badge}` : ""}
             </Text>
             {endsAt ? (
@@ -473,75 +535,60 @@ export default function PaywallScreen() {
           )
         ) : null}
 
-        {/* ── Plans ── */}
+        {/* ── Coupon (the plans themselves sit in the bar at the bottom) ── */}
         {presale ? null : (
         <View style={styles.plans}>
-          {!available ? (
-            <View style={styles.notice}>
-              <Ionicons name="time-outline" size={ms(18)} color={colors.primary} />
-              <Text style={styles.noticeText}>Pro plans are coming soon. You can still unlock sessions with a short video.</Text>
-            </View>
-          ) : plans === null ? (
-            <ActivityIndicator color={colors.primary} style={{ marginVertical: 24 }} />
-          ) : plans.length === 0 ? (
-            <Pressable
-              onPress={() => {
-                tapHaptic();
-                setPlans(null);
-                setReload((n) => n + 1);
-              }}
-              style={({ pressed }) => [styles.notice, pressed && { opacity: 0.7 }]}
-              accessibilityRole="button"
-              accessibilityLabel="Retry loading plans"
-            >
-              <Ionicons name="cloud-offline-outline" size={ms(18)} color={colors.primary} />
-              <Text style={styles.noticeText}>Couldn&apos;t load plans. Check your connection, then tap to retry.</Text>
-              <Ionicons name="refresh" size={ms(18)} color={colors.primary} />
-            </Pressable>
-          ) : (
-            plans.map((p) => {
-              const on = p.id === selected;
-              return (
-                <Pressable
-                  key={p.id}
-                  onPress={() => {
-                    selectionHaptic();
-                    setSelected(p.id);
-                    trackEvent("Plan Selected", { plan: p.id });
-                  }}
-                  style={[styles.plan, on && styles.planOn]}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: on }}
-                  accessibilityLabel={`${p.title}, ${p.price}`}
-                >
-                  {p.savePct >= 10 || p.trialDays ? (
-                    <View style={[styles.badge, !(p.savePct >= 10) && styles.badgeTrial]}>
-                      <Text style={styles.badgeText}>
-                        {p.savePct >= 10 ? `SAVE ${p.savePct}%` : ""}
-                        {p.savePct >= 10 && p.trialDays ? " · " : ""}
-                        {p.trialDays ? `${p.trialDays}-DAY FREE TRIAL` : ""}
-                      </Text>
-                    </View>
-                  ) : null}
-                  <View style={[styles.radio, on && styles.radioOn]}>{on ? <View style={styles.radioDot} /> : null}</View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.planTitle}>{p.title}</Text>
-                    <Text style={styles.planSub}>
-                      {p.introLabel ? `${p.introLabel}, then ` : p.trialDays ? `${p.trialDays} days free, then ` : ""}
-                      {p.price}
-                      {period(p)}
-                    </Text>
-                  </View>
-                  {p.months > 1 && p.perMonthNumber ? (
-                    <View style={{ alignItems: "flex-end" }}>
-                      <Text style={styles.perMonth}>{fmtMoney(p.perMonthNumber, p.currency)}</Text>
-                      <Text style={styles.perMonthLabel}>/ month</Text>
-                    </View>
-                  ) : null}
-                </Pressable>
-              );
-            })
-          )}
+          {plans?.length ? (
+            savedCoupon() && offer?.coupon && plans.some((x) => x.couponApplied) ? (
+              <Pressable onPress={dropCoupon} hitSlop={8} style={styles.couponLinkRow} accessibilityRole="button">
+                <Text style={styles.couponLink}>Remove coupon {offer.coupon}</Text>
+              </Pressable>
+            ) : couponOpen ? (
+              <View>
+                <View style={styles.couponRow}>
+                  <TextInput
+                    value={couponCode}
+                    onChangeText={(t) => {
+                      setCouponCode(t.toUpperCase().replace(/\s/g, "").slice(0, 24));
+                      setCouponError(null);
+                    }}
+                    placeholder="Enter coupon code"
+                    placeholderTextColor={colors.textMuted}
+                    autoCapitalize="characters"
+                    autoCorrect={false}
+                    autoFocus
+                    returnKeyType="done"
+                    onSubmitEditing={submitCoupon}
+                    style={styles.couponInput}
+                    accessibilityLabel="Coupon code"
+                  />
+                  <Pressable
+                    onPress={submitCoupon}
+                    disabled={couponBusy || !couponCode}
+                    style={[styles.couponBtn, (couponBusy || !couponCode) && { opacity: 0.5 }]}
+                    accessibilityRole="button"
+                  >
+                    {couponBusy ? <ActivityIndicator color="#FFFFFF" size="small" /> : <Text style={styles.couponBtnText}>Apply</Text>}
+                  </Pressable>
+                </View>
+                {couponError ? <Text style={styles.couponError}>{couponError}</Text> : null}
+              </View>
+            ) : (
+              <Pressable
+                onPress={() => {
+                  tapHaptic();
+                  setCouponOpen(true);
+                  trackEvent("Coupon Entry Opened", { source: String(source) });
+                }}
+                hitSlop={8}
+                style={styles.couponLinkRow}
+                accessibilityRole="button"
+              >
+                <Ionicons name="pricetag-outline" size={ms(14)} color={colors.primary} />
+                <Text style={styles.couponLink}>Have a coupon code?</Text>
+              </Pressable>
+            )
+          ) : null}
         </View>
 
         )}
@@ -573,8 +620,8 @@ export default function PaywallScreen() {
       </KeyboardAvoidingView>
 
       {/* ── Sticky CTA + honest renewal terms (Play policy) ── */}
-      {presale && kbOpen ? null : presale ? (
-        <SafeAreaView edges={["bottom"]} style={styles.ctaBar}>
+      {kbOpen ? null : presale ? (
+        <SafeAreaView edges={["bottom"]} style={styles.ctaBar} onLayout={onBarLayout}>
           <Pressable
             style={styles.cta}
             onPress={joined && !editing ? close : preRegister}
@@ -591,7 +638,87 @@ export default function PaywallScreen() {
           </Text>
         </SafeAreaView>
       ) : (
-      <SafeAreaView edges={["bottom"]} style={styles.ctaBar}>
+      <SafeAreaView edges={["bottom"]} style={styles.ctaBar} onLayout={onBarLayout}>
+        {/* Plans stay on screen: no scrolling to compare or switch. */}
+        {plans === null ? (
+          <ActivityIndicator color={colors.primary} style={styles.plansLoading} />
+        ) : plans.length === 0 ? (
+          <Pressable
+            onPress={() => {
+              tapHaptic();
+              setPlans(null);
+              setReload((n) => n + 1);
+            }}
+            style={({ pressed }) => [styles.notice, styles.barNotice, pressed && { opacity: 0.7 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Retry loading plans"
+          >
+            <Ionicons name="cloud-offline-outline" size={ms(18)} color={colors.primary} />
+            <Text style={styles.noticeText}>Couldn&apos;t load plans. Check your connection, then tap to retry.</Text>
+            <Ionicons name="refresh" size={ms(18)} color={colors.primary} />
+          </Pressable>
+        ) : (
+          <>
+            <View style={styles.planRow}>
+              {plans.map((p) => {
+                const on = p.id === selected;
+                const tag =
+                  p.trialDays
+                    ? `${p.trialDays} DAYS FREE`
+                    : p.couponApplied && p.introPrice
+                      ? String(offer?.badge || "COUPON APPLIED").toUpperCase()
+                      : p.savePct >= 10
+                        ? `SAVE ${p.savePct}%`
+                        : null;
+                const sub = p.introPrice
+                  ? `then ${p.price}${period(p)}`
+                  : p.months > 1 && p.perMonthNumber
+                    ? `${fmtMoney(p.perMonthNumber, p.currency)} a month`
+                    : "Billed monthly";
+                return (
+                  <Pressable
+                    key={p.id}
+                    onPress={() => {
+                      selectionHaptic();
+                      setSelected(p.id);
+                      trackEvent("Plan Selected", { plan: p.id });
+                    }}
+                    style={[styles.planCard, on && styles.planOn]}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: on }}
+                    accessibilityLabel={`${p.title}, ${p.introLabel ? `${p.introLabel}, then ` : ""}${p.price}${period(p)}${tag ? `, ${tag}` : ""}`}
+                  >
+                    {tag ? (
+                      <View style={[styles.badge, p.trialDays > 0 && styles.badgeTrial]}>
+                        <Text style={styles.badgeText}>{tag}</Text>
+                      </View>
+                    ) : null}
+                    <View style={styles.planHead}>
+                      <View style={[styles.radio, on && styles.radioOn]}>{on ? <View style={styles.radioDot} /> : null}</View>
+                      <Text style={styles.planTitle}>{p.title}</Text>
+                    </View>
+                    <Text style={styles.planPrice} numberOfLines={1} adjustsFontSizeToFit>
+                      {p.introPrice || p.price}
+                      {p.introPrice ? null : <Text style={styles.planPer}>{period(p)}</Text>}
+                    </Text>
+                    <Text style={styles.planSub} numberOfLines={1} adjustsFontSizeToFit>
+                      {sub}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            {yearlySave ? (
+              <View style={styles.saveRow}>
+                <Ionicons name="trending-down" size={ms(15)} color={colors.success} />
+                <Text style={styles.saveText} numberOfLines={2}>
+                  Yearly saves you <Text style={styles.saveStrong}>{fmtMoney(yearlySave.saveAmount, yearlySave.currency)}</Text> a
+                  year: 12 monthly payments cost {fmtMoney(yearlySave.monthlyTotal, yearlySave.currency)}
+                </Text>
+              </View>
+            ) : null}
+          </>
+        )}
         <Pressable
           style={[styles.cta, (!plan || busy) && styles.ctaOff]}
           onPress={buy}
@@ -603,7 +730,7 @@ export default function PaywallScreen() {
         <Text style={styles.fine}>
           {plan
             ? trial
-              ? `Free for ${trial} days, then ${plan.price}${period(plan)}. Cancel anytime in Google Play before the trial ends and you won't be charged.`
+              ? `Free for ${trial} days, then ${plan.introLabel ? `${plan.introLabel}, then ` : ""}${plan.price}${period(plan)}, renews automatically. Cancel anytime in Google Play before the trial ends and you won't be charged.`
               : plan.introLabel
                 ? `${plan.introLabel}, then ${plan.price}${period(plan)}. Renews automatically. Cancel anytime in Google Play.`
                 : `${plan.price}${period(plan)}, renews automatically. Cancel anytime in Google Play.`
@@ -706,27 +833,64 @@ const styles = StyleSheet.create({
   cellTextPro: { fontFamily: "OpenSans_800ExtraBold", color: colors.primary },
 
   plans: { paddingHorizontal: 16, marginTop: 20, gap: 14 },
-  plan: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    padding: 16,
+  planRow: { flexDirection: "row", gap: 10, marginTop: 4 },
+  planCard: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingTop: 13,
+    paddingBottom: 10,
     borderRadius: 16,
     borderWidth: 2,
     borderColor: colors.hairline,
     backgroundColor: colors.card,
   },
+  planHead: { flexDirection: "row", alignItems: "center", gap: 8 },
+  planPrice: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(18), color: colors.text, marginTop: 5 },
+  planPer: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(12), color: colors.textMuted },
+  plansLoading: { height: ms(96) },
+  barNotice: { marginBottom: 12 },
+  saveRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 9, paddingHorizontal: 4 },
+  saveText: { flexShrink: 1, fontFamily: "OpenSans_600SemiBold", fontSize: ms(12), color: colors.text, lineHeight: ms(17) },
+  saveStrong: { fontFamily: "OpenSans_800ExtraBold", color: colors.success },
   planOn: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
   badge: {
     position: "absolute",
     top: -10,
-    right: 14,
+    right: 10,
     backgroundColor: "#00B894",
     borderRadius: 999,
     paddingHorizontal: 9,
     paddingVertical: 3,
   },
   badgeTrial: { backgroundColor: "#6366F1" },
+  offerCoupon: { backgroundColor: "#16A34A" },
+  offerNewYear: { backgroundColor: "#4C1D95", overflow: "hidden", paddingVertical: 14 },
+  couponLinkRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 6 },
+  couponLink: { fontFamily: "OpenSans_700Bold", fontSize: ms(13), color: colors.primary },
+  couponRow: { flexDirection: "row", gap: 8, alignItems: "center" },
+  couponInput: {
+    flex: 1,
+    height: ms(46),
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: colors.track,
+    backgroundColor: colors.card,
+    paddingHorizontal: 14,
+    fontFamily: "OpenSans_700Bold",
+    fontSize: ms(14),
+    letterSpacing: 1,
+    color: colors.text,
+  },
+  couponBtn: {
+    height: ms(46),
+    paddingHorizontal: 18,
+    borderRadius: 12,
+    backgroundColor: colors.primary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  couponBtnText: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(14), color: "#FFFFFF" },
+  couponError: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(12), color: colors.error, marginTop: 6 },
   badgeText: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(10), color: "#FFFFFF", letterSpacing: 0.4 },
   radio: {
     width: ms(22),
@@ -741,8 +905,6 @@ const styles = StyleSheet.create({
   radioDot: { width: ms(10), height: ms(10), borderRadius: ms(5), backgroundColor: colors.primary },
   planTitle: { fontFamily: "OpenSans_700Bold", fontSize: ms(16), color: colors.text },
   planSub: { fontFamily: "OpenSans_500Medium", fontSize: ms(12.5), color: colors.textMuted, marginTop: 1 },
-  perMonth: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(15), color: colors.text },
-  perMonthLabel: { fontFamily: "OpenSans_500Medium", fontSize: ms(11), color: colors.textMuted },
 
   wlLabel: { fontFamily: "OpenSans_700Bold", fontSize: ms(14), color: colors.text, marginBottom: -4 },
   wlRow: { flexDirection: "row", gap: 10 },
@@ -826,11 +988,12 @@ const styles = StyleSheet.create({
     bottom: 0,
     backgroundColor: colors.screen,
     paddingHorizontal: 16,
-    paddingTop: 12,
+    paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: colors.hairline,
   },
   cta: {
+    marginTop: 10,
     height: ms(52),
     borderRadius: 16,
     backgroundColor: colors.primary,

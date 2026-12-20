@@ -57,8 +57,20 @@ Useful queries: `select plan, count(*) from pro_waitlist group by plan;` and
 | Jack chat / day | 5 (+3 per rewarded video, max 15) | 150 (abuse cap) |
 | Diet & meal questions | refused (402 `pro_required`) | ✅ |
 
-If the token is missing (Firebase Auth not enabled yet / old app), the app's
-own limits apply. After everyone has updated, set `REQUIRE_AUTH = "1"`.
+| Progress review / day | 5 | 20 |
+| Food label photos / day | 8 | 8 |
+| Share of the daily AI budget | first 80% | all of it |
+
+Also: 20 AI requests a minute per user, 200 free AI requests a day per network,
+and `AI_DAILY_BUDGET` (wrangler.toml) for the whole service. Counters live in
+`ai_usage`; without that table each Worker instance counts in memory.
+
+Without a Firebase token (Anonymous sign-in not enabled / old app) only the
+network, burst and total limits apply, and diet questions aren't refused. Once
+sign-in works for everyone, set `REQUIRE_AUTH = "1"`.
+
+The manual `broadcast-event` and `generate-quiz` triggers need the private
+`ADMIN_TOKEN` secret in an `X-Admin-Token` header.
 
 ## 4. Subscription mirror (RevenueCat webhook → Supabase)
 RevenueCat stays the source of truth; this table is a copy for SQL queries

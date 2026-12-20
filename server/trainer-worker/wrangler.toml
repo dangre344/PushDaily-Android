@@ -12,6 +12,7 @@ crons = ["5 0 * * *", "0 4 * * *", "30 13 * * *"]
 # Secrets are NOT stored here. Set them with:
 #   wrangler secret put GEMINI_KEY
 #   wrangler secret put APP_TOKEN
+#   wrangler secret put ADMIN_TOKEN   (manual broadcast / quiz triggers)
 #
 # Optional: a free KV namespace for server-side per-device rate limiting.
 # (Free plan allows ~1,000 writes/day total — fine for small scale.)
@@ -25,3 +26,12 @@ FIREBASE_PROJECT_ID = "push-daily-home-workout"
 # Set to "1" once every user is on an app version that sends a Firebase token
 # (then requests without a valid token are refused).
 REQUIRE_AUTH = "0"
+# Most AI requests the whole service answers in a day, all users together.
+# Free users stop at 80% of it; the rest is kept for Pro. Raise it as you grow.
+AI_DAILY_BUDGET = "3000"
+
+# At most 20 AI requests a minute from one user (or one network, if not signed in).
+[[ratelimits]]
+name = "AI_BURST"
+namespace_id = "1001"
+simple = { limit = 20, period = 60 }

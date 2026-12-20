@@ -9,7 +9,8 @@
  * Secrets (set via `wrangler secret put …`, NOT in wrangler.toml):
  *   GEMINI_KEY    — Google AI Studio API key (free tier)         [primary]
  *   GROQ_API_KEY  — Groq API key (free tier)                     [fallback]
- *   APP_TOKEN     — shared string the app sends in X-App-Token
+ *   APP_TOKEN     — shared string the app sends in X-App-Token (public: it's in the APK)
+ *   ADMIN_TOKEN   — private string for the manual triggers (X-Admin-Token)
  */
 
 import { JACK_PNG } from "./jackImages.js";
@@ -19,6 +20,8 @@ const GROQ_MODEL = "llama-3.3-70b-versatile"; // Groq free-tier model
 // Vision fallback for label reading — separate quota from Gemini.
 const GROQ_VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct";
 const MAX_QUESTION_CHARS = 600;
+const MAX_STATS_CHARS = 8000; // workout summary sent for a progress review
+const MAX_BODY_BYTES = 5_000_000; // a food-label photo is the biggest request
 
 const SYSTEM_PROMPT = `You are Jack, an experienced, certified personal fitness trainer inside the "Push Daily" home-workout app.
 
@@ -1171,6 +1174,9 @@ export default {
       return json({ error: "unauthorized" }, 401);
     }
 
+    if (Number(request.headers.get("Content-Length")) > MAX_BODY_BYTES) {
+      return json({ error: "too_large" }, 413);
+    }
     let body;
     try {
       body = await request.json();
@@ -1270,12 +1276,25 @@ export default {
       if (!image || image.length > 4000000) {
         return json({ error: "bad_image" }, 400);
       }
+      const gate = await aiGate(request, env, "label");
+      if (gate.error) {
+        // The scan screen understands "quota"; a status code would read as an outage.
+        return json({ product: null, reason: "quota" });
+      }
       console.log(`[label] request received, ${image.length} chars`);
       const out = await readLabelChain(env, image);
       console.log(`[label] result: ${out?.product ? "product" : out?.reason}`);
       return out?.product
         ? json({ product: out.product })
         : json({ product: null, reason: out?.reason || "unreadable" });
+    }
+
+    // Manual triggers: a push to every user, and a paid quiz generation. The
+    // app token is public, so these need the private ADMIN_TOKEN secret.
+    if (body?.mode === "broadcast-event" || body?.mode === "generate-quiz") {
+      if (!env.ADMIN_TOKEN || !safeEqual(request.headers.get("X-Admin-Token") || "", env.ADMIN_TOKEN)) {
+        return json({ error: "forbidden" }, 403);
+      }
     }
 
     // Manual trigger for the event broadcast (same code both crons run) —
@@ -1307,35 +1326,20 @@ export default {
       if (!stats || typeof stats !== "object") {
         return json({ error: "missing_stats" }, 400);
       }
+      const gate = await aiGate(request, env, "analyze");
+      if (gate.error) return json(gate.body, gate.status); // the app writes its own review
       systemText = ANALYSIS_PROMPT;
       userText =
         (profileLine ? `${profileLine}\n\n` : "") +
-        `Here is the user's completed-workout data from the app:\n${JSON.stringify(stats)}`;
+        `Here is the user's completed-workout data from the app:\n${JSON.stringify(stats).slice(0, MAX_STATS_CHARS)}`;
       maxTokens = 900;
     } else {
       const question = String(body?.question || "").slice(0, MAX_QUESTION_CHARS).trim();
       if (!question) return json({ error: "empty_question" }, 400);
 
-      // ── Pro gate (only for verified users) ──
-      // The app sends a Firebase ID token; we verify it ourselves, then ask
-      // RevenueCat whether that uid has the "pro" entitlement. Without a
-      // verified uid we can't know who's asking, so the app's own limits
-      // apply (or the request is refused when REQUIRE_AUTH is on).
-      const uid = await verifiedUid(request, env);
-      if (!uid && env.REQUIRE_AUTH === "1") return json({ error: "unauthorized" }, 401);
-      if (uid) {
-        const pro = await hasProEntitlement(env, uid);
-        if (!pro && isDietQuestion(question)) {
-          return json({ error: "pro_required", feature: "diet" }, 402);
-        }
-        // Daily caps: Free 5 (+3 per rewarded video, max 15). Pro: abuse cap.
-        const rewards = Math.max(0, Math.min(10, Number(body?.rewards) || 0));
-        const cap = pro ? PRO_DAILY_CAP : Math.min(FREE_DAILY + rewards * REWARD_GRANT, FREE_HARD_CAP);
-        const used = await bumpUsage(env, uid, "chat");
-        if (used !== null && used > cap) {
-          return json({ error: "limit", pro }, 402);
-        }
-      }
+      // Who's asking, Pro or not, and today's allowance (see aiGate).
+      const gate = await aiGate(request, env, "chat", { question, rewards: body?.rewards });
+      if (gate.error) return json(gate.body, gate.status);
 
       systemText = SYSTEM_PROMPT;
       userText = profileLine ? `${profileLine}\n\nQuestion: ${question}` : question;
@@ -1450,7 +1454,12 @@ async function callGroq(env, systemText, userText, maxTokens, jsonMode = false) 
   return text ? { status: "ok", text } : { status: "fail" };
 }
 
-function buildProfileLine(p) {
+function buildProfileLine(raw) {
+  const p = raw && typeof raw === "object" ? { ...raw } : {};
+  // Short values only: the profile must not be a way to send a long prompt.
+  for (const k of ["gender", "age", "weight", "height", "goal", "experience"]) {
+    if (p[k] != null) p[k] = ["string", "number"].includes(typeof p[k]) ? String(p[k]).slice(0, 40) : "";
+  }
   const bits = [];
   if (p.gender) bits.push(p.gender);
   if (p.age) bits.push(`${p.age}y`);
@@ -1527,6 +1536,16 @@ const FREE_DAILY = 5;
 const REWARD_GRANT = 3;
 const FREE_HARD_CAP = 15;
 const PRO_DAILY_CAP = 150; // generous; only stops scripted abuse
+// Other AI features, per user per day: [free, Pro].
+const FEATURE_CAPS = { analyze: [5, 20], label: [8, 8] };
+// All free AI requests from one network per day: stops someone creating many
+// anonymous accounts, or calling without one. High because mobile networks
+// put many real users behind one address. Pro members are exempt.
+const FREE_PER_IP = 200;
+// Every AI request, all users, per day (AI_DAILY_BUDGET in wrangler.toml).
+// Free users stop at 80%, so the last part is always kept for Pro members.
+const DEFAULT_DAILY_BUDGET = 3000;
+const FREE_BUDGET_SHARE = 0.8;
 
 // Same rules as the app's constants/dietIntent.js — keep both in sync.
 const DIET_RES = [
@@ -1628,6 +1647,78 @@ async function hasProEntitlement(env, uid) {
     // RevenueCat unreachable: don't punish a possibly-paying user for a few minutes.
     return hit ? hit.pro : false;
   }
+}
+
+// ── One gate in front of every AI call ──
+// Returns { uid, pro } when allowed, else { error, status, body }.
+//   1. burst limit (Cloudflare rate limiter)
+//   2. verified Firebase uid → Pro or free, read from RevenueCat, never from
+//      anything the app claims
+//   3. daily caps per user and, for free use, per network
+//   4. a daily total for the whole service, so a bill can't run away
+const refuse = (status, body) => ({ error: body.error, status, body });
+
+async function aiGate(request, env, kind, { question = "", rewards = 0 } = {}) {
+  const ip = await ipKey(request, env);
+  const uid = await verifiedUid(request, env);
+  if (env.AI_BURST) {
+    try {
+      const { success } = await env.AI_BURST.limit({ key: uid || ip });
+      if (!success) return refuse(429, { error: "quota", quotaExhausted: true });
+    } catch (e) {
+      console.log(`[gate] burst limiter failed: ${String(e)}`);
+    }
+  }
+  if (!uid && env.REQUIRE_AUTH === "1") return refuse(401, { error: "unauthorized" });
+
+  const pro = uid ? await hasProEntitlement(env, uid) : false;
+  if (uid && !pro && kind === "chat" && isDietQuestion(question)) {
+    return refuse(402, { error: "pro_required", feature: "diet" });
+  }
+
+  if (uid) {
+    // Chat: Free 5 (+3 per rewarded video, max 15). Pro: abuse cap.
+    const videos = Math.max(0, Math.min(10, Number(rewards) || 0));
+    const cap =
+      kind === "chat"
+        ? pro
+          ? PRO_DAILY_CAP
+          : Math.min(FREE_DAILY + videos * REWARD_GRANT, FREE_HARD_CAP)
+        : FEATURE_CAPS[kind][pro ? 1 : 0];
+    if ((await countUse(env, uid, kind)) > cap) return refuse(402, { error: "limit", pro });
+  }
+  if (!pro && (await countUse(env, ip, "ai")) > FREE_PER_IP) {
+    return refuse(429, { error: "quota", quotaExhausted: true });
+  }
+
+  const budget = Number(env.AI_DAILY_BUDGET) > 0 ? Number(env.AI_DAILY_BUDGET) : DEFAULT_DAILY_BUDGET;
+  const total = await countUse(env, "_all", "ai");
+  if (total > (pro ? budget : budget * FREE_BUDGET_SHARE)) {
+    console.log(`[gate] daily budget reached: ${total}/${budget} (pro ${pro})`);
+    return refuse(429, { error: "quota", quotaExhausted: true });
+  }
+  return { uid, pro };
+}
+
+/** A network's counter key. Hashed: the address itself is never stored. */
+async function ipKey(request, env) {
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const salt = env.SUPABASE_SERVICE_KEY || env.APP_TOKEN || "";
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${salt}|${ip}`));
+  return `ip:${[...new Uint8Array(d)].slice(0, 12).map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+// Today's count including this use. If the database can't count (missing
+// table, outage) this Worker instance counts in memory, so limits still hold
+// roughly instead of disappearing.
+let memUse = { day: "", counts: new Map() };
+async function countUse(env, who, kind) {
+  const day = utcDateKey();
+  if (memUse.day !== day || memUse.counts.size > 20000) memUse = { day, counts: new Map() };
+  const k = `${kind}|${who}`;
+  const local = (memUse.counts.get(k) || 0) + 1;
+  memUse.counts.set(k, local);
+  return (await bumpUsage(env, who, kind)) ?? local;
 }
 
 // ── RevenueCat webhook: keep pro_subscriptions (Supabase) up to date ──

@@ -80,6 +80,7 @@ day and caches it. No manual work, no paid services.
    curl -X POST https://push-daily-trainer.<you>.workers.dev \
      -H "Content-Type: application/json" \
      -H "X-App-Token: <APP_TOKEN>" \
+     -H "X-Admin-Token: <ADMIN_TOKEN>" \
      -d '{"mode":"generate-quiz","force":true}'
    ```
    Returns `{"result":"stored:gemini","date":"..."}`. Watch live logs with

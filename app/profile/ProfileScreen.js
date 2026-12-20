@@ -28,6 +28,7 @@ import { successHaptic, tapHaptic } from "../../constants/haptics";
 import { enableNotifications, useNotificationPermission } from "../../constants/notificationPermission";
 import { Logger } from "../../constants/Logger";
 import { trackEvent } from "../../constants/mixpanel";
+import ProMedal from "../../components/pro/ProMedal";
 import { isPartnerMode } from "../../constants/periodReminders";
 import {
   getProfileSnapshot,
@@ -43,12 +44,16 @@ import {
 } from "../../constants/widgetPromo";
 import WorkoutBadgeInfo, { getUserBadge } from "../home/WorkoutBadgeInfo";
 import {
+  currentOffer,
+  getPlans,
   isProActive,
   manageSubscriptionUrl,
   onProChange,
   openPro,
+  purchasesAvailable,
   subscriptionNotice,
 } from "../../constants/pro";
+import { offerHeadline } from "../../constants/proOffer";
 import { isOnWaitlist, PRO_SALES_OPEN } from "../../constants/proWaitlist";
 
 // The Pro row tells members what's going on with their subscription.
@@ -224,12 +229,20 @@ const openProFromProfile = () => {
   }
 };
 
-/** The first thing on Profile: a bright Pro card (red when payment failed). */
-const ProCard = ({ active }) => {
-  const t = proRowText(active);
+/**
+ * The first thing on Profile: a bright Pro card (red when payment failed).
+ * Hidden for Pro members (they get the medal and a "Manage plan" button in
+ * the header) unless a payment needs fixing; back as soon as Pro ends.
+ */
+const ProCard = ({ active, offer }) => {
+  if (active && subscriptionNotice()?.kind !== "billing") return null;
+  // Free users with nothing else to hear (no billing / lapsed notice) see
+  // the live offer instead of the generic "Go Pro".
+  const live = !active && PRO_SALES_OPEN && !subscriptionNotice() && offer ? offer : null;
+  const t = live ? { label: live.label, subtitle: live.subtitle } : proRowText(active);
   const billing = subscriptionNotice()?.kind === "billing";
   const grad = billing ? ["#F87171", "#DC2626"] : ["#FF9A5C", "#FF6B35"];
-  const cta = billing ? "Fix" : active ? "Manage" : PRO_SALES_OPEN ? "See plans" : isOnWaitlist() ? "View" : "Join";
+  const cta = billing ? "Fix" : active ? "Manage" : live?.trial ? "Try free" : PRO_SALES_OPEN ? "See plans" : isOnWaitlist() ? "View" : "Join";
   return (
     <TouchableOpacity
       activeOpacity={0.9}
@@ -244,6 +257,11 @@ const ProCard = ({ active }) => {
           <Ionicons name={billing ? "alert" : "diamond"} size={ms(20)} color={grad[1]} />
         </View>
         <View style={{ flex: 1 }}>
+          {live?.tag ? (
+            <View style={proStyles.tag}>
+              <Text style={proStyles.tagText}>{String(live.tag).toUpperCase()}</Text>
+            </View>
+          ) : null}
           <Text style={proStyles.title} numberOfLines={1}>
             {t.label}
           </Text>
@@ -494,6 +512,22 @@ export default function ProfileScreen() {
   const [streak, setStreak] = useState(0);
   const [proActive, setProActive] = useState(isProActive);
   useEffect(() => onProChange((s) => setProActive(!!s.active)), []);
+  // The best live Pro offer (trial, sale, coupon) for the Pro card. Read on
+  // every visit; RevenueCat caches offerings, so this is cheap.
+  const [proOffer, setProOffer] = useState(null);
+  useFocusEffect(
+    useCallback(() => {
+      let alive = true;
+      if (PRO_SALES_OPEN && purchasesAvailable() && !isProActive()) {
+        getPlans()
+          .then((p) => alive && setProOffer(offerHeadline(p, currentOffer)))
+          .catch(() => {});
+      }
+      return () => {
+        alive = false;
+      };
+    }, []),
+  );
 
   const openEditProfile = () => {
     tapHaptic();
@@ -632,6 +666,13 @@ export default function ProfileScreen() {
     extrapolate: "clamp",
   });
 
+  // Cancelled but still paid for: say until when.
+  const proNotice = proActive ? subscriptionNotice() : null;
+  const endingText =
+    proNotice?.kind === "ending"
+      ? `Pro until ${new Date(proNotice.until).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`
+      : null;
+
   const bmi = getBMI(user?.weight, user?.height);
   const bmiColor = getBMIColor(bmi);
   const profileLine = [user?.experience, user?.goal]
@@ -676,7 +717,7 @@ export default function ProfileScreen() {
               accessibilityRole="button"
               accessibilityLabel="Edit profile"
             >
-              <View style={styles.avatarRing}>
+              <View style={[styles.avatarRing, proActive && styles.avatarRingPro]}>
                 <View style={styles.avatarInner}>
                   {user?.gender === "Male" ? (
                     <ManIconSVG
@@ -701,12 +742,6 @@ export default function ProfileScreen() {
               <Text style={[styles.name, { flexShrink: 1 }]} numberOfLines={1}>
                 {user?.name || "User"}
               </Text>
-              {proActive ? (
-                <View style={styles.proBadge} accessibilityLabel="Pro member">
-                  <Ionicons name="diamond" size={ms(11)} color="#FFFFFF" />
-                  <Text style={styles.proBadgeText}>PRO</Text>
-                </View>
-              ) : null}
             </View>
             {/* One quiet line instead of three coloured pills; BMI moved into
                 the stats strip, where it reads as a number. */}
@@ -715,17 +750,32 @@ export default function ProfileScreen() {
                 {profileLine}
               </Text>
             ) : null}
-            <TouchableOpacity
-              style={styles.editPill}
-              activeOpacity={0.8}
-              onPress={openEditProfile}
-              hitSlop={6}
-              accessibilityRole="button"
-              accessibilityLabel="Edit profile"
-            >
-              <Text style={styles.editPillText}>Edit profile</Text>
-            </TouchableOpacity>
+            <View style={styles.pillRow}>
+              <TouchableOpacity
+                style={styles.editPill}
+                activeOpacity={0.8}
+                onPress={openEditProfile}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Edit profile"
+              >
+                <Text style={styles.editPillText}>Edit profile</Text>
+              </TouchableOpacity>
+              {proActive ? (
+                <TouchableOpacity
+                  style={styles.editPill}
+                  activeOpacity={0.8}
+                  onPress={openProFromProfile}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="Manage your Pro plan in Google Play"
+                >
+                  <Text style={styles.editPillText}>{endingText || "Manage plan"}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
           </Animated.View>
+          {proActive ? <ProMedal /> : null}
         </Animated.View>
 
         {/* Everything below fades in once, together — no per-row slide-ins. */}
@@ -734,7 +784,7 @@ export default function ProfileScreen() {
 
           {/* Weight moved to the Report tab (WeightSummaryCard). */}
 
-          <ProCard active={proActive} />
+          <ProCard active={proActive} offer={proOffer} />
           <NotifBanner
             user={user}
             onBlocked={() =>
@@ -1042,17 +1092,9 @@ const styles = StyleSheet.create({
     marginHorizontal: ms(16),
     marginBottom: ms(8),
   },
+  pillRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  avatarRingPro: { borderColor: "#F5B301" },
   nameRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  proBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    backgroundColor: colors.primary,
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
-  proBadgeText: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(10.5), color: "#FFFFFF", letterSpacing: 0.6 },
   profileHeader: {
     alignItems: "center",
     marginTop: ms(14),
@@ -1333,6 +1375,15 @@ const proStyles = StyleSheet.create({
   title: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(15.5), color: "#FFFFFF" },
   sub: { fontFamily: "OpenSans_500Medium", fontSize: ms(11.5), color: "#FFF4EC", marginTop: ms(2), lineHeight: ms(15) },
   cta: { backgroundColor: "#FFFFFF", borderRadius: 999, paddingHorizontal: ms(12), paddingVertical: ms(6) },
+  tag: {
+    alignSelf: "flex-start",
+    backgroundColor: "#FFD23F",
+    borderRadius: ms(6),
+    paddingHorizontal: ms(6),
+    paddingVertical: ms(1),
+    marginBottom: ms(3),
+  },
+  tagText: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(9.5), color: "#7A2E00", letterSpacing: 0.5 },
   ctaText: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(12) },
 });
 

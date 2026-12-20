@@ -3,6 +3,7 @@ import { Toast } from "toastify-react-native";
 
 import { RewardedAdManager } from "../../../ads/Admobmanager";
 import { trackEvent } from "../../../constants/mixpanel";
+import { isProActive } from "../../../constants/pro";
 import {
   isRecommendationFree,
   markRecommendationUsed,
@@ -30,7 +31,7 @@ export default function useTrainToday(history = [], { experience, hasHistory } =
     if (busy) return;
     setBusy(true);
 
-    const isFree = await isRecommendationFree();
+    const isFree = isProActive() || (await isRecommendationFree());
 
     if (!isFree) {
       const mgr = RewardedAdManager.getInstance();

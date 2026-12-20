@@ -21,7 +21,7 @@ import Markdown from "react-native-markdown-display";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Toast } from "toastify-react-native";
 import { RewardedAdManager } from "../../ads/Admobmanager";
-import { openPro } from "../../constants/pro";
+import { isProActive, openPro } from "../../constants/pro";
 import { PRO_SALES_OPEN } from "../../constants/proWaitlist";
 import { colors } from "../../constants/colors";
 import { recommendForMessage } from "../../constants/chatRecommendations";
@@ -32,6 +32,7 @@ import {
   analyzeWorkoutsAI,
   askTrainer,
   grantRewardQuestions,
+  PRO_CHATS_PER_DAY,
 } from "../../constants/trainerAI";
 import {
   matchQuestions,
@@ -507,10 +508,10 @@ export default function TrainerChat() {
           role: "trainer",
           kind: "pro",
           reason: diet ? "diet" : "limit",
-          title: diet ? "Personal diet guidance" : "Unlimited chat",
+          title: diet ? "Personal diet guidance" : `${PRO_CHATS_PER_DAY} chats a day`,
           text: diet
             ? "Meal ideas from your cuisine, matched to your diet and cooking level, with portions sized for your goal. That's part of Pro."
-            : "You've used today's free chat. With Pro, ask Jack anything, any time — no limits, no ads.",
+            : `You've used today's free chats. Pro gives you up to ${PRO_CHATS_PER_DAY} chats a day with Jack, plus diet guidance and no ads.`,
           time: timeNow(),
         },
         ...prev,
@@ -629,7 +630,9 @@ export default function TrainerChat() {
       return;
     }
 
-    const start = await askConfirm(
+    // Pro is ad-free: straight to the report.
+    const pro = isProActive();
+    const start = pro || await askConfirm(
       "Unlock your AI progress report 🔓",
       `Watch ${ANALYSIS_AD_COUNT === 1 ? "one short ad" : `${ANALYSIS_AD_COUNT} short ads`} and Jack reviews every workout you've done — your strengths, the muscles you're skipping, and what to train next. Ready?`,
       "Unlock",
@@ -639,7 +642,7 @@ export default function TrainerChat() {
     setAnalyzing(true);
     const mgr = RewardedAdManager.getInstance();
 
-    for (let i = 1; i <= ANALYSIS_AD_COUNT; i++) {
+    for (let i = 1; !pro && i <= ANALYSIS_AD_COUNT; i++) {
       const ready = await waitForAd(mgr);
       if (!ready) {
         setAnalyzing(false);
@@ -844,9 +847,9 @@ export default function TrainerChat() {
               </Text>
             </View>
             <View style={styles.analyzeBadge}>
-              <Ionicons name="lock-open" size={ms(10)} color="#FFFFFF" />
+              <Ionicons name={isProActive() ? "diamond" : "lock-open"} size={ms(10)} color="#FFFFFF" />
               <Text style={styles.analyzeBadgeText}>
-                {ANALYSIS_AD_COUNT} ad{ANALYSIS_AD_COUNT > 1 ? "s" : ""}
+                {isProActive() ? "View" : `${ANALYSIS_AD_COUNT} ad${ANALYSIS_AD_COUNT > 1 ? "s" : ""}`}
               </Text>
             </View>
           </TouchableOpacity>

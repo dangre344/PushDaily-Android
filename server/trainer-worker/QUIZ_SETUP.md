@@ -120,6 +120,7 @@ Triggers → Cron Triggers**.
 curl -X POST https://push-daily-trainer.pushdaily.workers.dev \
   -H "Content-Type: application/json" \
   -H "X-App-Token: pushdaily-7h3k9x2" \
+  -H "X-Admin-Token: <ADMIN_TOKEN>" \
   -d '{"mode":"generate-quiz","force":true}'
 ```
 
@@ -128,7 +129,7 @@ PowerShell:
 ```powershell
 $body = '{"mode":"generate-quiz","force":true}'
 Invoke-RestMethod -Method Post -ContentType "application/json" `
-  -Headers @{"X-App-Token"="pushdaily-7h3k9x2"} -Body $body `
+  -Headers @{"X-App-Token"="pushdaily-7h3k9x2";"X-Admin-Token"="<ADMIN_TOKEN>"} -Body $body `
   -Uri "https://push-daily-trainer.pushdaily.workers.dev"
 ```
 

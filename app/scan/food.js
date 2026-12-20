@@ -19,7 +19,6 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { RewardedAdManager } from "../../ads/Admobmanager";
-import { isProActive } from "../../constants/pro";
 import { colors } from "../../constants/colors";
 import { Logger } from "../../constants/Logger";
 import {
@@ -47,6 +46,7 @@ import { NutritionTableMock } from "./LabelMocks";
 import ScanIntro from "./ScanIntro";
 import ScannedList from "./ScannedList";
 import { successHaptic, tapHaptic, warningHaptic } from "../../constants/haptics";
+import { isProActive } from "../../constants/pro";
 import { trackEvent, trackScreen } from "../../constants/mixpanel";
 import { scaling } from "../../constants/useScaling";
 
@@ -68,7 +68,7 @@ const PROGRESS_MS = 4500;
 const READ_ERRORS = {
   offline: "No connection. Check your internet and try again.",
   server: "Our reader is unavailable right now. Please try again shortly.",
-  quota: "Daily free reads are used up. Please try again tomorrow.",
+  quota: "Today's AI label reads are used up. Please try again tomorrow.",
   too_few:
     "Only part of the table was readable. Include the sugar, fat and salt rows.",
   no_serving:
@@ -282,7 +282,6 @@ export default function FoodScanScreen() {
    * @return true when the scan may proceed.
    */
   const passesGate = async () => {
-    if (isProActive()) return true; // Pro: unlimited scans, no ads
     if (unlocked.current) return true; // already paid for this visit
 
     const mgr = RewardedAdManager.getInstance();
@@ -305,7 +304,8 @@ export default function FoodScanScreen() {
   // never after a capture, so the user is never left holding a result they
   // then have to pay to see.
   const openScanner = async () => {
-    if (await isScanFree()) {
+    // Pro is ad-free; the server still caps scans per day.
+    if (isProActive() || (await isScanFree())) {
       unlocked.current = true;
       setGateChecked(true);
       return;

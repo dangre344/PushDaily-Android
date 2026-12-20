@@ -54,7 +54,7 @@ export default function FirstWorkoutProCard() {
       <Text style={styles.kicker}>FIRST WORKOUT DONE 🎉</Text>
       <Text style={styles.title}>Keep this momentum with Pro</Text>
       <View style={styles.perks}>
-        {["Every Pro session", "Unlimited Jack + diet", "No ads"].map((t) => (
+        {["Every Pro session", "More Jack chats + diet", "No ads"].map((t) => (
           <View key={t} style={styles.perk}>
             <Ionicons name="checkmark-circle" size={ms(14)} color="#FFFFFF" />
             <Text style={styles.perkText}>{t}</Text>

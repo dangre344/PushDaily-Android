@@ -5,9 +5,10 @@ import { useEffect, useMemo, useState } from "react";
 import { Dimensions, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import ProgramJourneySheet from "../../components/program/ProgramJourneySheet";
 import PosterShade, { posterShadow } from "../../components/discover/PosterShade";
 import { colors } from "../../constants/colors";
-import { planMeta } from "../../constants/programs";
+import { planMeta, programLocked } from "../../constants/programs";
 import { getSections, listingParams, planForLevel } from "../../constants/discover";
 import { tapHaptic } from "../../constants/haptics";
 import { trackEvent } from "../../constants/mixpanel";
@@ -38,6 +39,7 @@ export default function DiscoverSectionScreen() {
   const level = user?.experience || "Beginner";
   const section = useMemo(() => getSections().find((s) => s.id === id) || null, [id]);
   const [tick, setTick] = useState(0);
+  const [journey, setJourney] = useState(null); // key of a locked Pro plan
   useEffect(() => onProChange(() => setTick((t) => t + 1)), []);
 
   // No Free / Pro / lock tags (Pro sessions ask for a short video at Start).
@@ -48,7 +50,8 @@ export default function DiscoverSectionScreen() {
     tapHaptic();
     if (item.kind === "plan") {
       trackEvent("Beginner Plan Opened", { plan: item.key, via: "see_all", section: id, position: index + 1 });
-      router.push({ pathname: "/discover/program", params: { key: item.key } });
+      if (programLocked(item.key)) setJourney(item.key);
+      else router.push({ pathname: "/discover/program", params: { key: item.key } });
       return;
     }
     const plan = item.kind === "program" ? planForLevel(item, level) : item;
@@ -140,6 +143,7 @@ export default function DiscoverSectionScreen() {
         />
       )}
 
+      <ProgramJourneySheet programKey={journey} source="discover_see_all" onClose={() => setJourney(null)} />
     </SafeAreaView>
   );
 }

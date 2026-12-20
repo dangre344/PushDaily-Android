@@ -168,6 +168,7 @@ answered.
 ```bash
 curl -X POST https://push-daily-trainer.pushdaily.workers.dev \
   -H "Content-Type: application/json" -H "X-App-Token: pushdaily-7h3k9x2" \
+  -H "X-Admin-Token: <ADMIN_TOKEN>" \
   -d '{"mode":"generate-quiz","force":true}'
 ```
 → `{"result":"stored:gemini","date":"..."}`
