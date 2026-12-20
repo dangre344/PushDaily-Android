@@ -46,7 +46,7 @@ const upiLink = () =>
 const REASONS = [
   "Keeps the app ad-light and free ☕",
   "Funds new workouts & features 🏋️",
-  "Pays for the food scanner's AI 🔍",
+  "Pays for Jack's AI answers 🤖",
   "Built by one person, not a company 👋",
   "Every rupee goes back into the app 💯",
 ];

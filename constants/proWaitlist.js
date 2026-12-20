@@ -54,7 +54,7 @@ const str = (v, n) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) 
  * pick, their first name and their optional note. No body, diet or contact data.
  */
 const payloadOf = (entry) => {
-  const { ensureProId } = require("./proProfile");
+  const { ensureProId } = require("./proId");
   return {
     id: entry.proId || ensureProId(),
     plan: entry.plan,
@@ -98,7 +98,7 @@ export function syncWaitlist() {
  * background. Re-joining updates the same row (keyed by the Pro ID).
  */
 export function joinWaitlist({ plan, name, note }) {
-  const { ensureProId } = require("./proProfile");
+  const { ensureProId } = require("./proId");
   const prev = waitlistEntry();
   const now = Date.now();
   const entry = {

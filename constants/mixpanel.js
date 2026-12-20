@@ -38,8 +38,20 @@ const ensureReady = async () => {
   return true;
 };
 
+// On every event, so any funnel can be split by free / trial / paying users.
+// Lazy: constants/pro.js also reports to this file.
+const proProps = () => {
+  try {
+    const s = require("./pro").getProStatus();
+    return { is_pro: !!s?.active, pro_trial: !!(s?.active && s.trial), pro_plan: s?.active ? s.product || "unknown" : "free" };
+  } catch {
+    return {};
+  }
+};
+
 // ─── Core event tracking ─────────────────────────────────────────────────────
 export const trackEvent = async (eventName, properties = {}) => {
+  const pro = proProps(); // as it was when the event happened
   try {
     if (!(await ensureReady())) {
       Logger.log("[Mixpanel · debug, not sent]", eventName, properties);
@@ -47,6 +59,7 @@ export const trackEvent = async (eventName, properties = {}) => {
     }
 
     mixpanel.track(eventName, {
+      ...pro,
       ...properties,
       app_source: "PushDaily",
       tracked_at: new Date().toISOString(),
@@ -60,17 +73,22 @@ export const trackEvent = async (eventName, properties = {}) => {
 
 // ─── Screen / journey tracking (gated by Firebase Remote Config) ─────────────
 /**
- * Sends a "Screen Viewed" event — but ONLY when the `enable_screen_tracking`
+ * Sends a "Screen Viewed" event for Pro members, and for everyone else when the `enable_screen_tracking`
  * Remote Config flag is true. This lets us follow the full user journey for
  * smaller traffic and instantly switch it off (from the Firebase console) when
  * traffic spikes would flood Mixpanel with events.
  */
+let lastScreen = null;
 export const trackScreen = async (screenName, properties = {}) => {
-  if (!isScreenTrackingEnabled()) return; // flag off → no event, no cost
   if (!screenName) return;
+  const previous = lastScreen;
+  lastScreen = screenName;
+  // Flag off → no event, no cost. Pro members are few and always followed.
+  if (!isScreenTrackingEnabled() && !proProps().is_pro) return;
 
   await trackEvent("Screen Viewed", {
     screen: screenName,
+    previous_screen: previous,
     ...properties,
   });
 };

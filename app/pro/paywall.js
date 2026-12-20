@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Dimensions,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -17,7 +18,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { setBubbleHidden } from "../../constants/bubbleMessage";
 import { colors } from "../../constants/colors";
@@ -29,6 +30,7 @@ import {
   getPlans,
   isProActive,
   onProChange,
+  planProps,
   plansStatus,
   purchasePlan,
   purchasesAvailable,
@@ -59,7 +61,7 @@ const PRIVACY_URL = process.env.EXPO_PUBLIC_PRIVACY_URL || "";
 const COMPARE = [
   { label: "All standard workouts", free: true, pro: true },
   { label: "Custom plans & reports", free: true, pro: true },
-  { label: "28-Day Fat Loss", free: false, pro: true },
+  { label: "Fat Loss & Sculpt plans", free: false, pro: true },
   { label: "Pro sessions", free: "Video unlock", pro: true },
   { label: "Chat with Jack", free: `${FREE_CHATS_PER_DAY} / day`, pro: `${PRO_CHATS_PER_DAY} / day` },
   { label: "Diet & meal guidance", free: false, pro: true },
@@ -85,11 +87,16 @@ const fmtLeft = (msLeft) => {
   return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
 };
 
+// Heights used to fit the comparison on one screen (see `room` below).
+const HERO_TEXT_H = () => ms(98);
+const BANNER_H = () => ms(48);
+const PHOTOS_H = () => ms(76);
+
 const Cell = ({ v, pro }) =>
   v === true ? (
-    <Ionicons name="checkmark-circle" size={ms(20)} color={pro ? colors.primary : colors.success} />
+    <Ionicons name="checkmark-circle" size={ms(18)} color={pro ? colors.primary : colors.success} />
   ) : v === false ? (
-    <Ionicons name="close-circle" size={ms(20)} color={colors.track} />
+    <Ionicons name="close-circle" size={ms(18)} color={colors.track} />
   ) : (
     <Text style={[styles.cellText, pro && styles.cellTextPro]} numberOfLines={1}>
       {v}
@@ -127,7 +134,9 @@ export default function PaywallScreen() {
   const [kbOpen, setKbOpen] = useState(false);
   const scrollRef = useRef(null);
   // Height of the bar at the bottom, so the list above can scroll clear of it.
-  const [barH, setBarH] = useState(ms(170));
+  const [barH, setBarH] = useState(ms(220));
+  const insets = useSafeAreaInsets();
+  const [screenH, setScreenH] = useState(() => Dimensions.get("window").height);
   const onBarLayout = (e) => setBarH(Math.ceil(e.nativeEvent.layout.height));
   useEffect(() => {
     const a = Keyboard.addListener("keyboardDidShow", () => setKbOpen(true));
@@ -193,6 +202,19 @@ export default function PaywallScreen() {
     };
   }, [available, source, reload]);
 
+  // Where the funnel ends: how long they looked and what came of it.
+  const outcome = useRef("left");
+  useEffect(() => {
+    const opened = Date.now();
+    return () => {
+      trackEvent("Paywall Closed", {
+        source: String(source),
+        seconds: Math.round((Date.now() - opened) / 1000),
+        outcome: outcome.current,
+      });
+    };
+  }, [source]);
+
   // Tick once a second only while a real countdown is on screen.
   const endsAt = offer?.endsAt && offer.endsAt > now ? offer.endsAt : null;
   useEffect(() => {
@@ -218,19 +240,24 @@ export default function PaywallScreen() {
     if (!plan || busy) return;
     tapHaptic();
     setBusy(true);
-    trackEvent("Purchase Started", { plan: plan.id, source: String(source), offer: offer?.reason, trial: plan.trialDays > 0 });
+    const props = { ...planProps(plan), source: String(source) };
+    trackEvent("Purchase Started", props);
     const res = await purchasePlan(plan);
     setBusy(false);
     if (res.ok) {
       successHaptic();
-      trackEvent("Purchase Completed", { plan: plan.id, source: String(source), offer: offer?.reason });
+      outcome.current = "purchased";
+      trackEvent("Purchase Completed", { ...props, restored: !!res.restored });
     } else if (res.pending) {
-      trackEvent("Purchase Pending", { plan: plan.id });
+      outcome.current = "pending";
+      trackEvent("Purchase Pending", props);
       Alert.alert("Payment processing", "Pro will switch on automatically as soon as your payment is confirmed.");
     } else if (res.cancelled) {
-      trackEvent("Purchase Cancelled", { plan: plan.id });
+      outcome.current = "cancelled";
+      trackEvent("Purchase Cancelled", props);
     } else {
-      trackEvent("Purchase Failed", { plan: plan.id });
+      outcome.current = "failed";
+      trackEvent("Purchase Failed", { ...props, code: res.code });
       Alert.alert("Purchase not completed", res.error);
     }
   };
@@ -273,7 +300,7 @@ export default function PaywallScreen() {
     setRestoring(false);
     trackEvent("Purchases Restored", { found: !!res.active });
     if (res.error) Alert.alert("Restore failed", res.error);
-    else if (!res.active) Alert.alert("Nothing to restore", "No Pro subscription was found for this Google account.");
+    else if (!res.active) Alert.alert("Nothing to restore", "No active Pro subscription was found. Make sure the Play Store is signed in with the Google account you bought Pro with.");
   };
 
   const close = () => (router.canGoBack() ? router.back() : router.replace("/home"));
@@ -338,8 +365,19 @@ export default function PaywallScreen() {
           ? `Get it for ${plan.introPrice}`
           : `Continue · ${plan.price}${period(plan)}`;
 
+  // The whole Free vs Pro table must be visible above the plans without
+  // scrolling: rows take the space that is left, and the photos step aside
+  // on short phones.
+  const hasBanner = !!(offer?.banner || endsAt);
+  const rowCount = COMPARE.length + 1;
+  const room = screenH - barH - insets.top - HERO_TEXT_H() - (hasBanner ? BANNER_H() : 0) - ms(22);
+  const showPhotos = presale || room >= PHOTOS_H() + rowCount * ms(28);
+  const rowH = presale
+    ? ms(36)
+    : Math.floor(Math.min(ms(38), Math.max(ms(24), (room - (showPhotos ? PHOTOS_H() : 0)) / rowCount)));
+
   return (
-    <View style={styles.screen}>
+    <View style={styles.screen} onLayout={(e) => setScreenH(e.nativeEvent.layout.height)}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <ScrollView
         ref={scrollRef}
@@ -374,6 +412,7 @@ export default function PaywallScreen() {
               <Text style={styles.heroSoon}>We&apos;re launching Pro soon. Pre-register free and be the first to know.</Text>
             ) : null}
           </SafeAreaView>
+          {showPhotos ? (
           <View style={styles.wall}>
             {/* One short row of photos, so the features below fit on screen. */}
             {[posters.slice(0, 6)].map((row, r) => (
@@ -391,10 +430,11 @@ export default function PaywallScreen() {
               </View>
             ))}
           </View>
+          ) : null}
         </LinearGradient>
 
         {/* ── Live offer (real deadline only) ── */}
-        {offer?.banner || endsAt ? (
+        {hasBanner ? (
           <View style={[styles.offer, offer?.coupon && styles.offerCoupon, offer?.theme === "newyear" && styles.offerNewYear]}>
             {offer?.theme === "newyear" ? (
               <View style={StyleSheet.absoluteFill} pointerEvents="none">
@@ -427,7 +467,7 @@ export default function PaywallScreen() {
 
         {/* ── Free vs Pro ── */}
         <View style={styles.table}>
-          <View style={styles.tRow}>
+          <View style={[styles.tRow, { height: rowH }]}>
             <Text style={[styles.tLabel, styles.tHead]}>What you get</Text>
             <View style={styles.tCol}>
               <Text style={styles.tHead}>Free</Text>
@@ -437,8 +477,8 @@ export default function PaywallScreen() {
             </View>
           </View>
           {COMPARE.map((r, i) => (
-            <View key={r.label} style={[styles.tRow, i % 2 === 0 && styles.tRowAlt]}>
-              <Text style={styles.tLabel} numberOfLines={1}>
+            <View key={r.label} style={[styles.tRow, { height: rowH }, i % 2 === 0 && styles.tRowAlt]}>
+              <Text style={styles.tLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
                 {r.label}
               </Text>
               <View style={styles.tCol}>
@@ -639,6 +679,7 @@ export default function PaywallScreen() {
         </SafeAreaView>
       ) : (
       <SafeAreaView edges={["bottom"]} style={styles.ctaBar} onLayout={onBarLayout}>
+        {/* Price, auto-renewal and cancelling must stay stated here (Play policy). */}
         {/* Plans stay on screen: no scrolling to compare or switch. */}
         {plans === null ? (
           <ActivityIndicator color={colors.primary} style={styles.plansLoading} />
@@ -681,7 +722,7 @@ export default function PaywallScreen() {
                     onPress={() => {
                       selectionHaptic();
                       setSelected(p.id);
-                      trackEvent("Plan Selected", { plan: p.id });
+                      trackEvent("Plan Selected", { ...planProps(p), source: String(source) });
                     }}
                     style={[styles.planCard, on && styles.planOn]}
                     accessibilityRole="radio"
@@ -710,10 +751,10 @@ export default function PaywallScreen() {
             </View>
             {yearlySave ? (
               <View style={styles.saveRow}>
-                <Ionicons name="trending-down" size={ms(15)} color={colors.success} />
-                <Text style={styles.saveText} numberOfLines={2}>
-                  Yearly saves you <Text style={styles.saveStrong}>{fmtMoney(yearlySave.saveAmount, yearlySave.currency)}</Text> a
-                  year: 12 monthly payments cost {fmtMoney(yearlySave.monthlyTotal, yearlySave.currency)}
+                <Ionicons name="trending-down" size={ms(13)} color={colors.success} />
+                <Text style={styles.saveText} numberOfLines={1} adjustsFontSizeToFit>
+                  Yearly saves <Text style={styles.saveStrong}>{fmtMoney(yearlySave.saveAmount, yearlySave.currency)}</Text> a year vs
+                  monthly
                 </Text>
               </View>
             ) : null}
@@ -730,10 +771,10 @@ export default function PaywallScreen() {
         <Text style={styles.fine}>
           {plan
             ? trial
-              ? `Free for ${trial} days, then ${plan.introLabel ? `${plan.introLabel}, then ` : ""}${plan.price}${period(plan)}, renews automatically. Cancel anytime in Google Play before the trial ends and you won't be charged.`
+              ? `Free for ${trial} days, then ${plan.introLabel ? `${plan.introLabel}, then ` : ""}${plan.price}${period(plan)}. Auto-renews. Cancel before the trial ends and you won't be charged.`
               : plan.introLabel
-                ? `${plan.introLabel}, then ${plan.price}${period(plan)}. Renews automatically. Cancel anytime in Google Play.`
-                : `${plan.price}${period(plan)}, renews automatically. Cancel anytime in Google Play.`
+                ? `${plan.introLabel}, then ${plan.price}${period(plan)}. Auto-renews, cancel anytime.`
+                : `${plan.price}${period(plan)}. Auto-renews, cancel anytime.`
             : "Secure payment through Google Play. Cancel anytime."}
         </Text>
       </SafeAreaView>
@@ -744,8 +785,8 @@ export default function PaywallScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.screen },
-  hero: { borderBottomLeftRadius: 28, borderBottomRightRadius: 28, paddingBottom: ms(16), overflow: "hidden" },
-  heroTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 8 },
+  hero: { borderBottomLeftRadius: 24, borderBottomRightRadius: 24, paddingBottom: ms(10), overflow: "hidden" },
+  heroTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 4 },
   proPill: {
     flexDirection: "row",
     alignItems: "center",
@@ -768,20 +809,20 @@ const styles = StyleSheet.create({
   },
   proPillText: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(12), color: "#FF6B35", letterSpacing: 1 },
   closeBtn: {
-    width: ms(34),
-    height: ms(34),
-    borderRadius: ms(17),
+    width: ms(30),
+    height: ms(30),
+    borderRadius: ms(15),
     backgroundColor: "rgba(255,255,255,0.22)",
     alignItems: "center",
     justifyContent: "center",
   },
-  heroTitle: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(24), color: "#FFFFFF", marginTop: 8, paddingHorizontal: 20 },
-  heroSub: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(13.5), color: "#FFF1E8", marginTop: 2, paddingHorizontal: 20 },
-  wall: { marginTop: 14, transform: [{ rotate: "-4deg" }], marginHorizontal: -12 },
+  heroTitle: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(20), lineHeight: ms(26), color: "#FFFFFF", marginTop: 2, paddingHorizontal: 16 },
+  heroSub: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(12), lineHeight: ms(17), color: "#FFF1E8", paddingHorizontal: 16 },
+  wall: { marginTop: ms(8), transform: [{ rotate: "-2deg" }], marginHorizontal: -12 },
   wallRow: { flexDirection: "row", gap: 10 },
   wallCard: {
-    width: ms(74),
-    aspectRatio: 4 / 5,
+    width: ms(64),
+    height: ms(62),
     borderRadius: 12,
     overflow: "hidden",
     backgroundColor: "#FFFFFF",
@@ -794,7 +835,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 8,
     marginHorizontal: 16,
-    marginTop: 16,
+    marginTop: ms(10),
     backgroundColor: "#DC2626",
     borderRadius: 14,
     paddingHorizontal: 12,
@@ -814,20 +855,20 @@ const styles = StyleSheet.create({
 
   table: {
     marginHorizontal: 16,
-    marginTop: 16,
+    marginTop: ms(10),
     backgroundColor: colors.card,
-    borderRadius: 16,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: colors.hairline,
     overflow: "hidden",
   },
-  tRow: { flexDirection: "row", alignItems: "center", minHeight: ms(42), paddingLeft: 14 },
+  tRow: { flexDirection: "row", alignItems: "center", paddingLeft: 12 },
   tRowAlt: { backgroundColor: colors.screen },
   tLabel: { flex: 1, fontFamily: "OpenSans_600SemiBold", fontSize: ms(13), color: colors.text },
   tHead: { fontFamily: "OpenSans_700Bold", fontSize: ms(12), color: colors.textMuted },
   tCol: { width: ms(84), alignItems: "center", justifyContent: "center", alignSelf: "stretch" },
   tProCol: { backgroundColor: colors.primarySoft },
-  tProHead: { backgroundColor: colors.primary, paddingVertical: 10 },
+  tProHead: { backgroundColor: colors.primary },
   tProHeadText: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(12), color: "#FFFFFF", letterSpacing: 1 },
   cellText: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(11.5), color: colors.textMuted },
   cellTextPro: { fontFamily: "OpenSans_800ExtraBold", color: colors.primary },
@@ -837,20 +878,20 @@ const styles = StyleSheet.create({
   planCard: {
     flex: 1,
     paddingHorizontal: 12,
-    paddingTop: 13,
-    paddingBottom: 10,
-    borderRadius: 16,
+    paddingTop: 10,
+    paddingBottom: 7,
+    borderRadius: 14,
     borderWidth: 2,
     borderColor: colors.hairline,
     backgroundColor: colors.card,
   },
   planHead: { flexDirection: "row", alignItems: "center", gap: 8 },
-  planPrice: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(18), color: colors.text, marginTop: 5 },
+  planPrice: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(17), lineHeight: ms(23), color: colors.text, marginTop: 2 },
   planPer: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(12), color: colors.textMuted },
   plansLoading: { height: ms(96) },
   barNotice: { marginBottom: 12 },
-  saveRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 9, paddingHorizontal: 4 },
-  saveText: { flexShrink: 1, fontFamily: "OpenSans_600SemiBold", fontSize: ms(12), color: colors.text, lineHeight: ms(17) },
+  saveRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, marginTop: 6, paddingHorizontal: 4 },
+  saveText: { flexShrink: 1, fontFamily: "OpenSans_600SemiBold", fontSize: ms(11), color: colors.text, lineHeight: ms(15) },
   saveStrong: { fontFamily: "OpenSans_800ExtraBold", color: colors.success },
   planOn: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
   badge: {
@@ -864,7 +905,7 @@ const styles = StyleSheet.create({
   },
   badgeTrial: { backgroundColor: "#6366F1" },
   offerCoupon: { backgroundColor: "#16A34A" },
-  offerNewYear: { backgroundColor: "#4C1D95", overflow: "hidden", paddingVertical: 14 },
+  offerNewYear: { backgroundColor: "#4C1D95", overflow: "hidden" },
   couponLinkRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 6 },
   couponLink: { fontFamily: "OpenSans_700Bold", fontSize: ms(13), color: colors.primary },
   couponRow: { flexDirection: "row", gap: 8, alignItems: "center" },
@@ -993,8 +1034,8 @@ const styles = StyleSheet.create({
     borderTopColor: colors.hairline,
   },
   cta: {
-    marginTop: 10,
-    height: ms(52),
+    marginTop: 7,
+    height: ms(46),
     borderRadius: 16,
     backgroundColor: colors.primary,
     alignItems: "center",
@@ -1007,7 +1048,7 @@ const styles = StyleSheet.create({
   },
   ctaOff: { opacity: 0.6 },
   ctaText: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(16), color: "#FFFFFF" },
-  fine: { fontFamily: "OpenSans_400Regular", fontSize: ms(11), color: colors.textMuted, textAlign: "center", marginTop: 8, marginBottom: 10, lineHeight: ms(16) },
+  fine: { fontFamily: "OpenSans_400Regular", fontSize: ms(10.5), color: colors.textMuted, textAlign: "center", marginTop: 5, marginBottom: 6, lineHeight: ms(14) },
 
   doneWrap: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32 },
   doneBadge: { width: ms(88), height: ms(88), borderRadius: ms(44), alignItems: "center", justifyContent: "center" },

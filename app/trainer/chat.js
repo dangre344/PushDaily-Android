@@ -443,11 +443,9 @@ export default function TrainerChat() {
     if (recs && (WANTS_WORKOUT.test(text) || PLAN_INTENT.test(text))) {
       setInput("");
       setMessages((prev) => [{ id: newId("u"), role: "user", text, time: timeNow() }, ...prev]);
-      trackEvent("Trainer Message Sent", { message: text, length: text.length, isQuickQuestion: typeof raw === "string" });
+      trackEvent("Trainer Message Sent", { length: text.length, isQuickQuestion: typeof raw === "string" });
       trackEvent("Chat Recommendations Shown", {
-        question: text.slice(0, 200),
         items: recs.items.map((i) => i.ref).join(","),
-        injury: recs.injury,
         source: "local",
       });
       setThinking(true);
@@ -471,7 +469,6 @@ export default function TrainerChat() {
     setMessages((prev) => [userMsg, ...prev]);
 
     trackEvent("Trainer Message Sent", {
-      message: text,
       length: text.length,
       isQuickQuestion: typeof raw === "string",
     });
@@ -488,7 +485,7 @@ export default function TrainerChat() {
       const { earned } = ready ? await mgr.show() : { earned: false };
       if (earned) {
         await grantRewardQuestions();
-        trackEvent("Trainer Ad Reward", { message: text });
+        trackEvent("Trainer Ad Reward");
         result = await askTrainer(text, user);
       } else {
         result = {
@@ -510,7 +507,7 @@ export default function TrainerChat() {
           reason: diet ? "diet" : "limit",
           title: diet ? "Personal diet guidance" : `${PRO_CHATS_PER_DAY} chats a day`,
           text: diet
-            ? "Meal ideas from your cuisine, matched to your diet and cooking level, with portions sized for your goal. That's part of Pro."
+            ? "Meal ideas and portions sized for your goal. Just tell me what you eat: veg, egg or non-veg. That's part of Pro."
             : `You've used today's free chats. Pro gives you up to ${PRO_CHATS_PER_DAY} chats a day with Jack, plus diet guidance and no ads.`,
           time: timeNow(),
         },
@@ -522,10 +519,8 @@ export default function TrainerChat() {
     const reply =
       result?.text || "Hmm, something went wrong. Please try again.";
 
-    // Save the reply together with the question (capped for Mixpanel limits).
+    // Never the chat text itself: people mention injuries and other health details.
     trackEvent("Trainer Reply", {
-      question: text.slice(0, 300),
-      response: String(reply).slice(0, 500),
       source: result?.source || "unknown", // "ai" | "rule" | "error" | ...
     });
 
@@ -534,9 +529,7 @@ export default function TrainerChat() {
     const rec = recs && result?.source !== "error" ? recs : null;
     if (rec) {
       trackEvent("Chat Recommendations Shown", {
-        question: text.slice(0, 200),
         items: rec.items.map((i) => i.ref).join(","),
-        injury: rec.injury,
         source: "after_ai",
       });
     }
@@ -761,7 +754,6 @@ export default function TrainerChat() {
       kind: it.kind,
       pro: it.pro,
       position,
-      question: String(question || "").slice(0, 200),
     });
     if (it.kind === "program") {
       router.push({ pathname: "/discover/program", params: { key: it.plan.key } });

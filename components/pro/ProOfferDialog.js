@@ -28,6 +28,7 @@ import {
   getPlans,
   isProActive,
   onProChange,
+  planProps,
   purchasePlan,
   purchasesAvailable,
 } from "../../constants/pro";
@@ -267,24 +268,28 @@ export default function ProOfferDialog({ blocked = false }) {
     if (busy) return;
     tapHaptic();
     trackEvent("Pro Offer CTA Tapped", { plan: yearly.id, trial });
+    // Same names as the paywall, so one funnel covers every way to buy.
+    const props = { ...planProps(yearly), source: "offer_dialog" };
+    trackEvent("Purchase Started", props);
     setState("buying");
     const res = await purchasePlan(yearly);
     if (res.ok) {
       successHaptic();
       markOfferBought();
-      trackEvent("Pro Offer Purchased", { plan: yearly.id, trial, restored: !!res.restored });
+      trackEvent("Purchase Completed", { ...props, restored: !!res.restored });
       setState("done");
       return;
     }
     setState("idle");
     if (res.pending) {
+      trackEvent("Purchase Pending", props);
       Alert.alert("Payment processing", "Pro will switch on automatically as soon as your payment is confirmed.");
       setData(null);
     } else if (res.error) {
-      trackEvent("Pro Offer Purchase Failed", { plan: yearly.id });
+      trackEvent("Purchase Failed", { ...props, code: res.code });
       Alert.alert("Purchase not completed", res.error);
     } else {
-      trackEvent("Pro Offer Purchase Cancelled", { plan: yearly.id });
+      trackEvent("Purchase Cancelled", props);
     }
   };
 

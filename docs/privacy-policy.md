@@ -1,19 +1,12 @@
 # Privacy Policy for Push Daily Home Workout
 
-**Last updated: October 25, 2026**
+**Last updated: December 20, 2026**
 
 ## Privacy Policy
 
 This Privacy Policy describes Our policies and procedures on the collection, use and disclosure of Your information when You use the Service and tells You about Your privacy rights and how the law protects You.
 
 We use Your Personal Data to provide and improve the Service. By using the Service, You agree to the collection and use of information in accordance with this Privacy Policy.
-
-**In short:**
-
-- Your **period tracking data, workout history and water intake are stored only on your phone**. They are never uploaded to our servers or shared with anyone.
-- Some **profile details** (such as height, weight, age and gender) are shared with our analytics provider, and with our AI service when you use the AI trainer. Section *"Health and Fitness Information"* below explains exactly when and why.
-- **Camera images used for push-up counting are processed on your device** and are never uploaded or stored.
-- **We do not sell your personal data.**
 
 ## Interpretation and Definitions
 
@@ -25,17 +18,17 @@ The words of which the initial letter is capitalized have meanings defined under
 
 For the purposes of this Privacy Policy:
 
-- **Account** means a unique profile created for You on Your Device to access our Service. The Service does not require an email address or password.
-- **Application** refers to Push Daily Home Workout, the software program provided by the Company.
-- **Company** ("We", "Us", or "Our") refers to Push Daily Home Workout.
-- **Country** refers to: Maharashtra, India.
-- **Device** means any device that can access the Service such as a smartphone or tablet.
-- **Health and Fitness Information** means information about Your body, activity or health, such as height, weight, age, workouts, water intake and menstrual cycle data.
-- **Personal Data** means any information that relates to an identified or identifiable individual.
-- **Service** refers to the Application.
-- **Service Provider** means third-party companies or individuals employed to facilitate the Service.
-- **Usage Data** refers to data collected automatically.
-- **You** means the individual using the Service.
+- Account means the profile and anonymous ID created for You on Your Device to access our Service. No email address, phone number or password is needed.
+- Application refers to Push Daily Home Workout, the software program provided by the Company.
+- Company ("We", "Us", or "Our") refers to Push Daily Home Workout.
+- Country refers to: Maharashtra, India.
+- Device means any device that can access the Service such as a smartphone or tablet.
+- Personal Data means any information that relates to an identified or identifiable individual.
+- Pro means the optional paid subscription, Push Daily Pro.
+- Service refers to the Application.
+- Service Provider means third-party companies or individuals employed to facilitate the Service.
+- Usage Data refers to data collected automatically.
+- You means the individual using the Service.
 
 ## Collecting and Using Your Personal Data
 
@@ -43,45 +36,67 @@ For the purposes of this Privacy Policy:
 
 #### Personal Data
 
-When You set up Your profile, We collect:
+We may collect limited personal information such as:
 
 - Name
-- Gender
-- Age
-- Height and weight
-- Fitness level and fitness goal
-- Preferred workout days and reminder time
-
-The Service does not ask for Your email address, phone number or password.
+- Gender, age, height and weight
+- Fitness level, fitness goal, workout days and reminder time
+- Injuries or painful areas You choose to select
 
 #### Health and Fitness Information
 
-| Data | Where it is stored | Leaves your device? |
-|---|---|---|
-| **Period tracking** (period start dates, cycle length, period length, delay history) | On Your Device only | **No.** Never uploaded to our servers, never sent to analytics, never shared with third parties. |
-| **Workout history** (exercises done, dates, calories) | On Your Device only | **No**, except a summary of it if You ask the AI trainer to review Your progress (see "AI Trainer"), and a "workout completed" signal (number of exercises and duration only) sent to Google Analytics for Firebase to measure our ad campaigns. Exercise names, body parts and calories are not sent. |
-| **Water intake** (glasses logged, daily goal) | On Your Device only | **No.** |
-| **Profile body details** (height, weight, age, gender, goal, fitness level) | On Your Device | **Yes, in limited cases:** shared with Our analytics provider (Mixpanel) to understand how the app is used, and sent to Our AI service when You use the AI trainer, so its advice fits You. |
-| **Push-up score** (count, display name, country) | Our leaderboard server | **Yes**, if You complete a push-up session. It is used to show the public daily leaderboard (see "Push-Up Challenge"). |
-
-Period tracking is optional. You can use the app without it, and You can delete any entry at any time from the Period Tracking screen.
+- Period tracking, workout history and water intake are stored on Your Device. Period tracking data is never uploaded or shared with anyone.
+- A summary of Your workouts is sent to Our AI service only if You ask for a progress review.
+- When You finish a workout, Google Analytics for Firebase receives the number of exercises and the duration, to measure our ad campaigns.
 
 #### Usage Data
 
 Usage Data is collected automatically and may include:
 
-- Device type, model and a device or advertising identifier
+- IP address
+- Device type and ID, including the advertising ID
+- An anonymous user ID created by Firebase
 - Operating system and app version
-- App usage behavior (screens visited, features used, session duration)
-- Crash and error reports
-- How You found the app (for example, an Instagram or advertising link), via the Google Play Install Referrer
+- App usage behavior (screens visited, duration, etc.)
+- Crash reports, and how You found the app
 
-### Camera
+### Camera and Photos
 
-The app asks for camera access only for these features, and only when You use them:
+- Push-up counter: camera images are processed on Your Device in real time and are never recorded or uploaded.
+- Food scanner: a barcode number is looked up in Open Food Facts. A photo of a nutrition label is sent to Our AI service to read it, and is not kept by Us afterwards. The scan result, such as the product name and nutrition values, is sent to Our analytics provider.
 
-- **Push-up counter:** the camera is used to count Your push-ups. Images are processed **on Your Device in real time** and are **never recorded, stored or uploaded**. Only the final push-up count is saved.
-- **Food label scanner:** if You scan a barcode, the barcode number is looked up in the public Open Food Facts database. If You take a photo of a nutrition label, that photo is sent to Our AI service to read the label. The photo is used only to produce Your result and is not kept by Us afterwards.
+### AI Trainer ("Jack")
+
+When You use the AI trainer, We send the following through Our server to an AI provider (Google Gemini or Groq) to create a reply:
+
+- Your message
+- Your gender, age, height, weight, goal and fitness level
+- Any injuries or painful areas You selected
+- Whether You recently did the Pregnancy or Post Pregnancy plan, so the advice is safer for You
+- Your workout summary, if You ask for a progress review
+
+Period tracking data is never included. Replies are general fitness guidance, not medical advice. Older versions of the app also sent the text of chat messages, and the answers to an optional food preferences form, to Our analytics provider. The form is no longer part of the app and the latest version does neither, so please update the app.
+
+### Push-Up Leaderboard
+
+If You complete a push-up session, We store Your display name, push-up count, country (from Your device's region setting) and an app ID. Your name, score and country can be seen by other users.
+
+### Push Notifications
+
+With your permission, we may send you:
+
+- Workout reminders
+- Daily fitness notifications
+- Water and period reminders. Period reminders never show dates or cycle details.
+
+You can disable notifications anytime from your device settings.
+
+### Information Collected from Device
+
+We may request access to:
+
+- Notifications (for reminders)
+- Camera (for the push-up counter and food scanner, only when You use them)
 
 We do NOT collect:
 
@@ -90,88 +105,69 @@ We do NOT collect:
 - Your photo gallery
 - Microphone audio
 
-### AI Trainer ("Jack")
+## Pro Subscription
 
-When You chat with the AI trainer, or ask it to review Your progress, We send to Our AI service:
+Push Daily Pro is optional. Payment is handled by Google Play. We never see or store Your card, UPI or bank details.
 
-- Your message
-- Your profile details (gender, age, height, weight, goal, fitness level), so the advice is relevant to You
-- For a progress review: a summary of Your workout history
+To unlock Pro, Google Play and Our subscription provider, RevenueCat, process Your anonymous user ID, purchase history and basic device information. Our database stores Your anonymous user ID, plan, subscription status, start, expiry and renewal details, and whether there is a billing problem.
 
-Our AI service forwards this to an AI model provider (currently Google Gemini, with Groq as a backup) to generate a reply. **Period tracking data is never included.** AI replies are general fitness guidance, not medical advice.
+You can manage or cancel anytime in the app (Profile → Manage plan) or in Google Play. Deleting the app does not cancel Your subscription. After You cancel, Pro normally stays active until the end of the period You paid for.
 
-### Push-Up Challenge (Public Leaderboard)
+If You pre-registered for Pro, We store an app ID, Your name, plan choice and any note You wrote, and share these details with Our analytics provider.
 
-If You complete a push-up session, We store on Our server Your push-up count, Your display name (the name on Your profile), Your country (taken from Your device's region setting, not GPS) and a random app ID. The daily top results, including display names, are **visible to other users** of the app. If You prefer, change Your profile name before taking part.
+## Advertising
 
-### Push Notifications and Reminders
-
-With Your permission, We may send You:
-
-- Workout reminders
-- Daily fitness notifications
-- Water reminders
-- **Period reminders**, which remind You to log a period date around the expected date or every 15 days. They are scheduled on Your Device and never contain dates or cycle details, so nothing sensitive shows on Your lock screen.
-
-To deliver push notifications, Firebase Cloud Messaging assigns Your Device a notification token. You can turn reminders off inside the app or disable notifications anytime from Your device settings.
-
-### Home-Screen Widget
-
-If You add the Push Daily widget, it shows Your first name and current workout streak on Your home screen. This information stays on Your Device.
-
-### Advertising
-
-The app shows ads through Google AdMob. Google may use Your device's advertising identifier to show personalized ads and to measure ad performance. You can reset Your advertising ID or opt out of personalized ads in Your Android settings (Settings → Google → Ads). Period data and body details (height, weight, age) are never shared with advertisers. To measure which of our ads bring people who actually use the app, Google Analytics for Firebase receives a "workout completed" event (number of exercises and duration only) together with Your advertising ID; nothing else from Your workout history is sent.
-
-### Payments and Support
-
-"Buy me a coffee" contributions are completely optional and are processed by Your UPI app or by Buy Me a Coffee on their own secure pages. **We never see or store Your card details, UPI PIN or bank details.** Those services have their own privacy policies.
+The free version shows ads through Google AdMob, which may use Your advertising ID to show personalized ads. You can reset it or opt out in Your Android settings. Pro members do not see ads. We do not share period data, injuries, height, weight or age with advertisers.
 
 ## Use of Your Personal Data
 
-We use Your data to:
+We use your data to:
 
-- Provide and maintain the app and personalize Your workouts
-- Send the reminders You have turned on
-- Run the AI trainer and the push-up leaderboard
+- Provide and maintain the app
+- Send workout reminders (notifications)
+- Run the AI trainer, food scanner and leaderboard
+- Provide, verify and restore Pro subscriptions
+- Show ads in the free version and measure our ad campaigns
+- Prevent misuse, for example by limiting AI requests per day
 - Improve app performance and user experience
-- Analyze usage trends and understand which features help users
-- Measure which marketing channels bring new users
-- Fix bugs and crashes, and optimize features
-- Show ads that keep the app free
+- Analyze usage trends
+- Fix bugs and optimize features
 
 ## Sharing Your Personal Data
 
-We share data only with these Service Providers, and only for the purposes described above:
+We may share your data:
 
-| Service Provider | Purpose | Data involved |
-|---|---|---|
-| Mixpanel | Product analytics | App usage, app ID, profile details (name, gender, age, height, weight, goal, fitness level), install source |
-| Google Firebase (Crashlytics, Cloud Messaging, Remote Config) | Crash reports, push notifications, app configuration | Crash logs, device info, app ID, notification token |
-| Google Analytics for Firebase | Measuring which of our ad campaigns bring people who actually use the app | App instance ID, advertising ID, device info, a "workout completed" event (number of exercises, duration) |
-| Google AdMob | Advertising | Advertising ID, device info, ad interactions |
-| Google Gemini / Groq (through our Cloudflare server) | AI trainer replies, food label reading | Chat messages, profile details, workout summary, label photos |
-| Supabase (through our Cloudflare server) | Push-up leaderboard | Display name, push-up count, country, app ID |
-| Open Food Facts | Barcode lookup | The barcode number only |
-| Google Play | App updates, reviews, install source | As described in Google's policies |
-
-We may also disclose data:
-
+- With Service Providers listed below
 - For legal compliance
 - During business transfers (if applicable)
 
-**We do NOT sell Your personal data.** We never share period tracking data with anyone.
+Our Service Providers:
+
+- Google Play: payments, subscriptions and app updates
+- RevenueCat: subscription status and purchase history
+- Google Firebase: anonymous sign-in, crash reports, notifications, app settings and campaign measurement
+- Google AdMob: advertising
+- Mixpanel: app usage, Pro status and purchase steps (plan and price, never payment details), name, gender, age, height, weight, goal, fitness level, and food-scan results
+- Google Gemini and Groq: AI replies and label reading
+- Cloudflare: Our server. It counts AI requests by user ID and by network. Network addresses used for this are stored only in scrambled (hashed) form.
+- Supabase: Our database for the leaderboard, subscription status, pre-registrations and usage counts
+- Open Food Facts: barcode lookup
+
+We do NOT sell your personal data.
 
 ## Retention of Your Personal Data
 
-- **Data stored on Your Device** (period tracking, workout history, water intake, profile) stays until You delete it in the app, clear the app's data or uninstall the app.
-- **Leaderboard scores** are kept to show daily and all-time results, until You ask Us to delete them.
-- **Analytics and crash data** are kept by Our providers for as long as needed to analyze trends and fix problems, and in line with their retention settings.
-- **AI requests** are used to produce Your reply and are not stored by Us afterwards.
+We retain your data only as long as necessary:
+
+- To provide services
+- To comply with legal obligations
+- To improve app performance
+
+Data on Your Device stays until You delete it, clear the app's data or uninstall the app. Leaderboard, subscription and pre-registration records are kept until they are no longer needed or You ask Us to delete them, unless the law requires Us to keep them. Google Play and Our other Service Providers keep data under their own policies.
 
 ## Transfer of Your Personal Data
 
-Our Service Providers may process data on servers outside India. We use providers that apply appropriate security measures to protect it.
+Your data may be processed outside your region. We ensure appropriate security measures are in place.
 
 ## Delete Your Personal Data
 
@@ -179,8 +175,10 @@ You can:
 
 - Delete individual period entries from the Period Tracking screen
 - Clear all on-device data from Your device settings (Apps → Push Daily → Storage → Clear data)
-- Uninstall the app, which removes all data stored on Your Device
-- Email Us to delete Your leaderboard scores and analytics data. Include Your profile name and We will respond within 30 days.
+- Uninstall the app, which removes the data stored on Your Device
+- Contact us to delete your data held on Our servers and by Our analytics and subscription providers. Include Your profile name. We will respond within 30 days.
+
+Deleting Your data does not cancel a Pro subscription. Please cancel it in Google Play first.
 
 ## Disclosure of Your Personal Data
 
@@ -192,15 +190,19 @@ We may disclose data if required:
 
 ## Security of Your Personal Data
 
-We use industry-standard practices to protect Your data. All communication with Our servers is encrypted (HTTPS), and the app does not contain database or AI service keys; these are kept on Our server. However, no method of transmission or storage is 100% secure.
+We use industry-standard practices to protect your data. Data sent between the app and Our server is encrypted (HTTPS). However, no system is 100% secure.
 
 ## Medical Disclaimer
 
-Push Daily provides general fitness information. Period predictions are estimates based on the dates You enter and are not medical advice, a diagnosis or a form of contraception. Please consult a doctor about any health concern.
+Push Daily provides general fitness information, not medical advice. Period predictions are estimates and are not a form of contraception. Please consult a doctor about any health concern, injury or pregnancy.
 
 ## Children's Privacy
 
-Our app is not intended for children under 13. We do not knowingly collect data from children. If You believe a child has provided Us with data, contact Us and We will delete it.
+Our app is not intended for children under 13. We do not knowingly collect data from children.
+
+## Payments and Support
+
+"Buy me a coffee" contributions are completely optional and are processed by Your UPI app or by Buy Me a Coffee on their own secure pages. We never see or store Your card details, UPI PIN or bank details. Those services have their own privacy policies.
 
 ## Links to Other Websites
 
@@ -212,6 +214,6 @@ We may update this policy from time to time. Changes will be posted in the app a
 
 ## Contact Us
 
-If you have any questions, or want Your data deleted:
+If you have any questions or want Your data deleted:
 
-📧 Email: supportflexicoach@gmail.com
+Email: supportflexicoach@gmail.com

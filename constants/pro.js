@@ -89,9 +89,36 @@ function syncTrialReminder(s) {
   }
 }
 
+/** What changed between two subscription states, for analytics; null = nothing. */
+export const proChange = (a, b) => {
+  if (!a?.active && b?.active) return b.trial ? "trial_started" : "activated";
+  if (a?.active && !b?.active) return "expired";
+  if (!b?.active) return null;
+  if (a.trial && !b.trial) return "trial_converted";
+  if (!a.billingIssue && b.billingIssue) return "billing_issue";
+  if (a.willRenew === true && b.willRenew === false) return "renewal_cancelled";
+  if (a.willRenew === false && b.willRenew === true) return "renewal_resumed";
+  return a.product !== b.product ? "plan_changed" : null;
+};
+
+const reportProChange = (change, next) => {
+  try {
+    const { setUserProperties, trackEvent } = require("./mixpanel");
+    trackEvent("Pro Status Changed", { change, product: next.product || null });
+    setUserProperties({
+      "Pro Active": !!next.active,
+      "Pro Status": change,
+      "Pro Plan": next.active ? next.product || "unknown" : "free",
+      "Pro Expires At": next.expires ? new Date(next.expires).toISOString() : null,
+    });
+  } catch {}
+};
+
 const setStatus = (next) => {
   const changed = !!status?.active !== !!next?.active;
+  const change = proChange(status, next);
   status = next;
+  if (change) reportProChange(change, next);
   syncTrialReminder(next);
   // Pro programs schedule reminders only for days the user can open.
   if (changed) {
@@ -158,11 +185,10 @@ let configured = false;
 export const purchasesAvailable = () => !!(Purchases && API_KEY);
 
 /**
- * Call once at start-up. The RevenueCat customer is the user's PRO ID (a
- * random UUID made by the Pro form — see proProfile.js), never the app's
- * guessable user id. Before the form exists RevenueCat uses an anonymous id;
- * linkProId() later merges it. On a fresh install with no Pro ID yet, a quiet
- * restore picks up a subscription already owned by this Google account.
+ * Call once at start-up. The RevenueCat customer is the Firebase uid
+ * (or the Pro ID, see proId.js), never the app's guessable user id. Without
+ * either, RevenueCat uses an anonymous id and linkUid() merges it later. On a
+ * fresh install, a quiet restore picks up a subscription already owned by this Google account.
  * Never throws.
  */
 let initPromise = null;
@@ -170,6 +196,7 @@ export function initPurchases() {
   // One setup per app run, shared by everyone who calls it (start-up, the
   // paywall, a purchase); a failed setup can be retried by the next caller.
   if (!initPromise) {
+    require("./proId").clearOldProForm();
     initPromise = doInit().then((ok) => {
       if (!ok) initPromise = null;
       return ok;
@@ -196,7 +223,7 @@ async function doInit() {
     // the same uid). Falls back to the Pro ID, then to RevenueCat's own
     // anonymous id, if sign-in isn't available.
     const uid = await signedInUid();
-    const proId = uid || require("./proProfile").getProId();
+    const proId = uid || require("./proId").getProId();
     if (!configured) {
       Purchases.configure({ apiKey: API_KEY, appUserID: proId || undefined });
       Purchases.addCustomerInfoUpdateListener((info) => setStatus(fromCustomerInfo(info)));
@@ -213,14 +240,20 @@ async function doInit() {
         .catch(() => {});
     }
     await refreshPro();
-    // Once per install: a reinstalled app has a new id but the Google Play
-    // subscription is still there — restore moves it to this id.
-    if (!status.active && !restoredOnce()) {
-      markRestored();
+    // Once per customer id: a reinstalled app (or a new phone) has a new id but
+    // the Google Play subscription is still there, so restore moves it here.
+    // Marked only after it worked: a failed try (offline) runs again next time.
+    if (!status.active) {
       try {
-        const info = await Purchases.restorePurchases();
-        setStatus(fromCustomerInfo(info));
-      } catch {}
+        const me = await Purchases.getAppUserID();
+        if (restoredFor() !== me) {
+          const info = await Purchases.restorePurchases();
+          setStatus(fromCustomerInfo(info));
+          markRestored(me);
+        }
+      } catch (e) {
+        Logger.log("[Pro] auto restore failed, will retry:", String(e));
+      }
     }
     return true;
   } catch (e) {
@@ -230,16 +263,18 @@ async function doInit() {
 }
 
 const RESTORED_KEY = "pro_auto_restored_v1";
-const restoredOnce = () => {
+// The id, not just "done": Android backup can bring this value to a new phone,
+// where the id is new and the restore is needed again.
+const restoredFor = () => {
   try {
-    return storage()?.getItemSync(RESTORED_KEY) === "1";
+    return storage()?.getItemSync(RESTORED_KEY) || null;
   } catch {
-    return true;
+    return null;
   }
 };
-const markRestored = () => {
+const markRestored = (id) => {
   try {
-    storage()?.setItemSync(RESTORED_KEY, "1");
+    storage()?.setItemSync(RESTORED_KEY, String(id));
   } catch {}
 };
 
@@ -264,25 +299,9 @@ async function logInAs(id) {
 // always the customer.
 const linkUid = (uid) => (configured && uid ? logInAs(String(uid)) : Promise.resolve());
 
-/**
- * Called when the Pro form creates a Pro ID. The Pro ID becomes the customer
- * only when there's no signed-in uid; switching away from the uid would put
- * purchases on an id the Worker never checks.
- */
-export async function linkProId(proId) {
-  if (!proId || !(await ready())) return;
-  const uid = require("./auth").currentUid();
-  await logInAs(String(uid || proId));
-}
-
-/** Opens Pro: the short form first (once), then the plans. */
-export const openPro = (router, source = "unknown") => {
-  const { hasProProfile } = require("./proProfile");
-  router.push({
-    pathname: hasProProfile() ? "/pro/paywall" : "/pro/setup",
-    params: { source },
-  });
-};
+/** Opens the Pro plans. */
+export const openPro = (router, source = "unknown") =>
+  router.push({ pathname: "/pro/paywall", params: { source } });
 
 /** Re-reads the entitlement from RevenueCat. Keeps the cache if offline. */
 export async function refreshPro() {
@@ -567,6 +586,18 @@ const purchaseErrorText = (code, e) => {
   return `${text} You have not been charged.${why}`;
 };
 
+/** The same details on every purchase event, whichever screen it came from. */
+export const planProps = (plan) => ({
+  plan: plan?.id,
+  plan_title: plan?.title,
+  price: plan?.priceNumber,
+  currency: plan?.currency,
+  intro_price: plan?.introPrice || null,
+  trial_days: plan?.trialDays || 0,
+  offer: currentOffer.reason,
+  coupon: currentOffer.coupon,
+});
+
 let buying = null;
 export function purchasePlan(plan) {
   // A second tap while Google Play's sheet is opening must not start a
@@ -600,7 +631,7 @@ async function doPurchase(plan) {
       } catch {}
     }
     Logger.log("[Pro] purchase failed:", code, String(e?.message || e), String(e?.underlyingErrorMessage || ""));
-    return { error: purchaseErrorText(code, e) };
+    return { error: purchaseErrorText(code, e), code };
   }
 }
 
@@ -647,7 +678,12 @@ export async function restorePro() {
     return { ok: true, active: status.active };
   } catch (e) {
     Logger.log("[Pro] restore failed:", String(e));
-    return { error: "Couldn't restore right now. Check your connection and try again." };
+    const offline = ["10", "35"].includes(String(e?.code ?? ""));
+    return {
+      error: offline
+        ? "You seem to be offline. Check your connection and try again."
+        : "Couldn't restore right now. Make sure the Play Store is signed in with the Google account you bought Pro with, then try again.",
+    };
   }
 }
 

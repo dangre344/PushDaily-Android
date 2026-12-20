@@ -3,7 +3,6 @@ import { authHeaders } from "./auth";
 import { isDietQuestion } from "./dietIntent";
 import { injuryLabels } from "./injuries";
 import { isProActive } from "./pro";
-import { proProfileForCoach } from "./proProfile";
 import { APP_TOKEN, WORKER_URL } from "./api";
 import { Logger } from "./Logger";
 import { getMotherhoodFlag } from "./motherhood";
@@ -103,7 +102,6 @@ const callWorker = async (text, user) => {
           goal: user?.goal,
           experience: user?.experience,
           injuries: injuryLabels(user?.injuries),
-          food: proProfileForCoach(),
           motherhood: await getMotherhoodFlag(user?.gender),
         },
       }),
@@ -205,7 +203,6 @@ export const analyzeWorkoutsAI = async (summary, user) => {
           goal: user?.goal,
           experience: user?.experience,
           injuries: injuryLabels(user?.injuries),
-          food: proProfileForCoach(),
           motherhood: await getMotherhoodFlag(user?.gender),
         },
       }),

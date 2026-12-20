@@ -38,10 +38,48 @@ export const FAT_LOSS_TIPS = [
   { habit: "Finish line! Celebrate how far you've come", snack: "Your favourite healthy snack from this plan" },
 ];
 
+// 28-Day Body Sculpt: its own habits (posture, sleep, self-care). Nothing here
+// asks anyone to eat less. Snack ideas are shared with the list above.
+const SCULPT_HABITS = [
+  "Stand tall: shoulders back, chin level",
+  "Drink a glass of water when you wake up",
+  "Hold your phone at eye level today",
+  "Wash your face before bed",
+  "Add protein to breakfast: eggs, paneer, curd or dal",
+  "Aim for 7–8 hours of sleep tonight",
+  "Rest day: take a relaxed walk outside",
+  "Put on sunscreen before you go out",
+  "Sit with both feet flat and your back supported",
+  "Add a colourful sabzi or salad to lunch",
+  "Roll your shoulders 10 times every few hours",
+  "Put your phone away 30 minutes before bed",
+  "Stretch for 5 minutes before bed",
+  "Rest day: do one thing just for you",
+  "Have a fruit you enjoy today",
+  "Relax your jaw: teeth apart, shoulders down",
+  "Stand up and move for a minute every hour",
+  "Add dal, curd, eggs or paneer to dinner",
+  "Take the stairs when you can",
+  "Light day: five slow, deep breaths",
+  "Rest day: write down one thing you're proud of",
+  "Keep a water bottle where you can see it",
+  "Check your posture each time you pass a mirror",
+  "Walk while you're on phone calls",
+  "Moisturise after your shower",
+  "Get 10 minutes of morning sunlight",
+  "Light day: stretch and unwind",
+  "Finish line! Wear something you feel great in",
+];
+
 /** The two habits on every day's checklist, plus the day's own. */
 export const DAILY_HABITS = [
   { id: "water", icon: "water", label: "Drink 8 glasses of water" },
   { id: "walk", icon: "walk", label: "Walk for 20 minutes" },
 ];
 
-export const tipFor = (day) => FAT_LOSS_TIPS[Math.min(Math.max(1, Number(day) || 1), FAT_LOSS_TIPS.length) - 1];
+/** The day's habit and snack for a program ("fatloss" unless told otherwise). */
+export const tipFor = (day, key) => {
+  const i = Math.min(Math.max(1, Number(day) || 1), FAT_LOSS_TIPS.length) - 1;
+  const tip = FAT_LOSS_TIPS[i];
+  return key === "sculpt" ? { ...tip, habit: SCULPT_HABITS[i] } : tip;
+};

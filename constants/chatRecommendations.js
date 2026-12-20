@@ -11,7 +11,7 @@ import { getProSessions } from "./proSessions";
 //
 // A rule: { match, items, say, injury? }
 //   items: "s:<sessionKey>" (Discover session) | "p:<bodyPart>" (built-in plan)
-//          | "g:<programKey>" (day-by-day plan: pushup / pullup / plank / fatloss)
+//          | "g:<programKey>" (day-by-day plan: pushup / pullup / plank / fatloss / sculpt)
 //   say:   Jack's short line when he answers without the AI (plan requests)
 
 const PAIN = String.raw`(pain|painful|hurt|hurts|hurting|ache|aching|achy|sore|stiff|stiffness|strain|strained|sprain|sprained|injur\w*|recover\w*|rehab|surgery|tight|tightness)`;
@@ -83,6 +83,11 @@ const RULES = [
   },
 
   // ── Goals ──
+  {
+    match: /hour ?glass|(perfect|good|better|nice|toned|feminine) (figure|body|shape)|body shape|jaw ?line|double chin|face fat|(slim|small|thin|tiny)\w* waist|tone my body/i,
+    items: ["g:sculpt", "s:booty", "p:Posture Correction"],
+    say: "You can't pick where fat comes off, but strong hips, core and chest plus good posture make a real difference. The 28-Day Body Sculpt program trains all of them, with no jumping ✨",
+  },
   {
     match: /belly|tummy|stomach fat|love handles?|muffin top|\b(lose|losing|reduce|reducing|shed|cut|burn)\b[^.?!]{0,20}\b(weight|fat|kg|kilos?|pounds|lbs)\b|weight loss|fat loss|get lean|slim down/i,
     items: ["g:fatloss", "s:bellyfat", "p:HIIT"],

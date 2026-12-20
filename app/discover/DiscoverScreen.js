@@ -169,17 +169,36 @@ function Section({ section, onOpen, lockOf, tick, first, onSeeAll }) {
   );
 }
 
-// ── The featured plan: one wide card above the sections ─────────────────────
-// 28-Day Fat Loss: for Pro members (or during Pro's free trial). Videos never
-// unlock it; without Pro a tap opens its journey sheet.
-const FEATURED = "fatloss";
+// ── Trending: the Pro programs, one wide card each, swiped sideways ─────────
+// For Pro members (or during Pro's free trial). Videos never unlock them;
+// without Pro a tap opens the program's journey sheet.
+const FEATURED = ["fatloss", "sculpt"];
+const FEATURED_GAP = 12;
+// Narrower than the screen, so the next card peeks in.
+const FEATURED_W = Math.min(Dimensions.get("window").width - 56, 420);
 const TRENDING = { kind: "trending", label: "Trending" };
 
-function FeaturedPlan({ onOpen }) {
-  const item = { kind: "plan", key: FEATURED };
-  const prog = getProgram(FEATURED);
+function FeaturedPlans({ onOpen }) {
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      snapToInterval={FEATURED_W + FEATURED_GAP}
+      decelerationRate="fast"
+      contentContainerStyle={styles.featuredRow}
+    >
+      {FEATURED.map((key) => (
+        <FeaturedPlan key={key} planKey={key} onOpen={onOpen} />
+      ))}
+    </ScrollView>
+  );
+}
+
+function FeaturedPlan({ planKey, onOpen }) {
+  const item = { kind: "plan", key: planKey };
+  const prog = getProgram(planKey);
   if (!prog) return null;
-  const meta = programLocked(FEATURED) ? "See your 28-day journey" : planMeta(item);
+  const meta = programLocked(planKey) ? "See the journey" : planMeta(item);
   return (
     <Pressable
       onPress={() => onOpen(item, "featured")}
@@ -190,8 +209,8 @@ function FeaturedPlan({ onOpen }) {
       <LinearGradient colors={prog.gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.featuredIn}>
         <View style={styles.featuredText}>
           <View style={styles.trendPill}>
-            <Ionicons name="flame" size={ms(12)} color="#E11D48" />
-            <Text style={styles.trendText}>TRENDING</Text>
+            <Ionicons name="flame" size={ms(12)} color={prog.color} />
+            <Text style={[styles.trendText, { color: prog.color }]}>TRENDING</Text>
           </View>
           <Text style={styles.featuredTitle} numberOfLines={1} adjustsFontSizeToFit>
             {prog.title}
@@ -200,10 +219,10 @@ function FeaturedPlan({ onOpen }) {
             {prog.headline} · {prog.minutesLabel}
           </Text>
           <View style={styles.featuredCta}>
-            <Text style={styles.featuredCtaText} numberOfLines={1}>
+            <Text style={[styles.featuredCtaText, { color: prog.gradient[1] }]} numberOfLines={1}>
               {meta}
             </Text>
-            <Ionicons name="arrow-forward" size={ms(14)} color="#BE123C" />
+            <Ionicons name="arrow-forward" size={ms(14)} color={prog.gradient[1]} />
           </View>
         </View>
         <Image source={prog.poster} style={styles.featuredPhoto} contentFit="cover" contentPosition="top" transition={150} />
@@ -351,7 +370,7 @@ export default function DiscoverScreen() {
   }, [isFocused]);
   // No Free / Pro / lock tags on cards: a Pro session simply asks for a short
   // video at Start (see workoutlisting).
-  const lockOf = (item) => (item.key === FEATURED && item.kind === "plan" ? TRENDING : null);
+  const lockOf = (item) => (item.kind === "plan" && FEATURED.includes(item.key) ? TRENDING : null);
 
   useEffect(() => onCustomWorkoutsChange(() => setCustom(getCustomWorkouts())), []);
   useEffect(() => {
@@ -506,12 +525,8 @@ export default function DiscoverScreen() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
-        stickyHeaderIndices={[1]}
+        stickyHeaderIndices={[0]}
       >
-        <View style={styles.titleWrap}>
-          <Text style={styles.title}>Discover</Text>
-        </View>
-
         {/* Sticks to the top while scrolling, so search is always one tap away. */}
         <View style={styles.searchWrap}>
           <View style={styles.searchBox}>
@@ -537,7 +552,7 @@ export default function DiscoverScreen() {
 
         {!q ? (
           <View>
-            <FeaturedPlan onOpen={openItem} />
+            <FeaturedPlans onOpen={openItem} />
             {sections.map((sec, i) => (
               <Section
                 key={sec.id}
@@ -610,9 +625,6 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.screen },
   pressed: { opacity: 0.88, transform: [{ scale: 0.985 }] },
 
-  titleWrap: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 0 },
-  title: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(21), color: colors.text, letterSpacing: -0.3 },
-
   searchWrap: { backgroundColor: colors.screen, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 4 },
   searchBox: {
     flexDirection: "row",
@@ -627,8 +639,9 @@ const styles = StyleSheet.create({
   },
   searchInput: { flex: 1, fontFamily: "OpenSans_500Medium", fontSize: ms(14), color: colors.text, paddingVertical: 0 },
 
-  featured: { marginHorizontal: 16, marginTop: 8, marginBottom: 12, borderRadius: 20, ...posterShadow },
-  featuredIn: { flexDirection: "row", alignItems: "center", borderRadius: 20, overflow: "hidden", padding: 16, gap: 8 },
+  featuredRow: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 12, gap: FEATURED_GAP },
+  featured: { width: FEATURED_W, borderRadius: 20, ...posterShadow },
+  featuredIn: { flexGrow: 1, flexDirection: "row", alignItems: "center", borderRadius: 20, overflow: "hidden", padding: 16, gap: 8 },
   featuredText: { flex: 1, alignItems: "flex-start" },
   trendPill: {
     flexDirection: "row",
@@ -640,9 +653,10 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
   },
   trendText: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(10.5), color: "#E11D48", letterSpacing: 0.8 },
-  featuredTitle: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(21), color: "#FFFFFF", marginTop: 8 },
+  featuredTitle: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(18), color: "#FFFFFF", marginTop: 8 },
   featuredSub: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(12.5), color: "#FFE4E6", marginTop: 2 },
   featuredCta: {
+    maxWidth: "100%",
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
@@ -654,7 +668,7 @@ const styles = StyleSheet.create({
   },
   featuredCtaText: { flexShrink: 1, fontFamily: "OpenSans_700Bold", fontSize: ms(12.5), color: "#BE123C" },
   featuredPhoto: {
-    width: ms(112),
+    width: ms(100),
     aspectRatio: 1,
     borderRadius: 16,
     borderWidth: 2,

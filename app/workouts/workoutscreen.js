@@ -53,6 +53,7 @@ import HIITCard, {
   HIIT_CARD_WIDTH,
 } from "./Componenets/HIITCard";
 import ScanButton from "./Componenets/ScanButton";
+import { FOOD_SCAN_ENABLED } from "../../constants/features";
 import TodayCard from "./Componenets/TodayCard";
 import { claimStartupSlot } from "../../constants/proOffer";
 import WaterPromptModal from "./Componenets/WaterPromptModal";
@@ -392,7 +393,7 @@ export default function WorkoutScreen() {
               ) : null}
 
               {/* Food-label scanner — top-right entry point */}
-              <ScanButton />
+              {FOOD_SCAN_ENABLED ? <ScanButton /> : null}
             </View>
           </View>
 

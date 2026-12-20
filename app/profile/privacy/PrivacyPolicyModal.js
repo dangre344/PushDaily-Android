@@ -19,7 +19,7 @@ import { Logger } from "../../../constants/Logger";
 const PRIVACY_SECTIONS = [
   {
     title: "1. Information We Collect",
-    body: "Your profile: name, gender, age, height, weight, fitness level, goal, workout days and reminder time. Health and fitness data you log: workouts, water intake and (optionally) period dates. Usage data collected automatically: device type, app version, screens and features used, crash reports, and how you found the app. We never ask for your email, phone number or password.",
+    body: "Your profile: name, gender, age, height, weight, fitness level, goal, workout days and reminder time. Health and fitness data you log: workouts, water intake and (optionally) period dates. Usage data collected automatically: device type, app version, screens and features used, crash reports, and how you found the app. An anonymous ID is created for you; we never ask for your email, phone number or password.",
   },
   {
     title: "2. Data That Stays On Your Phone",
@@ -27,7 +27,7 @@ const PRIVACY_SECTIONS = [
   },
   {
     title: "3. Data That Leaves Your Phone",
-    body: "• Analytics (Mixpanel): app usage and your profile details, including height, weight, age and gender.\n• AI trainer (Google Gemini / Groq via our server): your chat messages, profile details and, if you ask for a progress review, a workout summary. Never period data.\n• Food scanner: a nutrition-label photo is sent to our AI service to read it, and is not kept. Barcodes are looked up in Open Food Facts.\n• Push-up leaderboard: your display name, push-up count and country are stored and shown publicly to other users.\n• Firebase: crash reports and the notification token.\n• Google Analytics for Firebase: a 'workout completed' signal (number of exercises and how long it took) with your advertising ID, so we can tell which of our ads bring people who actually work out. No period, weight or other body data.",
+    body: "• Analytics (Mixpanel): app usage, Pro status and purchase steps (plan and price, never payment details), your profile details (name, height, weight, age, gender) and food-scan results. Not your chat messages.\n• AI trainer (Google Gemini / Groq via our server): your chat messages, profile details, any injuries you selected, whether you recently did the Pregnancy or Post Pregnancy plan and, if you ask for a progress review, a workout summary. Never period data.\n• Pro subscription (RevenueCat and our database): your anonymous ID and subscription status. Pre-registration also stores your name, plan choice and note.\n• Our server (Cloudflare) counts AI requests per anonymous ID and per network to stop misuse; the network address is stored only in scrambled (hashed) form.\n• Food scanner: a nutrition-label photo is sent to our AI service to read it, and is not kept. Barcodes are looked up in Open Food Facts.\n• Push-up leaderboard: your display name, push-up count and country are stored and shown publicly to other users.\n• Firebase: crash reports and the notification token.\n• Google Analytics for Firebase: a 'workout completed' signal (number of exercises and how long it took) with your advertising ID, so we can tell which of our ads bring people who actually work out. No period, weight or other body data.",
   },
   {
     title: "4. Advertising",
@@ -39,7 +39,7 @@ const PRIVACY_SECTIONS = [
   },
   {
     title: "6. Payments",
-    body: "Buy Me a Coffee contributions are optional and are handled by your UPI app or by Buy Me a Coffee on their secure pages. We never see or store card details, UPI PINs or bank details.",
+    body: "Pro subscriptions are paid through Google Play. Google handles the payment; we receive only your subscription status (plan, dates, renewal), never your card or UPI details. Manage or cancel anytime in Profile → Manage plan, or in Google Play. Deleting the app does not cancel a subscription. Buy Me a Coffee contributions are optional and are handled by your UPI app or by Buy Me a Coffee on their secure pages. We never see or store card details, UPI PINs or bank details.",
   },
   {
     title: "7. We Do Not Sell Your Data",
@@ -47,7 +47,7 @@ const PRIVACY_SECTIONS = [
   },
   {
     title: "8. Deleting Your Data",
-    body: "Delete period entries in Period Tracking. Clear all on-device data via Settings → Apps → Push Daily → Storage → Clear data, or by uninstalling. To delete leaderboard scores or analytics data, email us with your profile name — we respond within 30 days.",
+    body: "Delete period entries in Period Tracking. Clear all on-device data via Settings → Apps → Push Daily → Storage → Clear data, or by uninstalling. To delete leaderboard scores, subscription records, pre-registration or analytics data, email us with your profile name — we respond within 30 days.",
   },
   {
     title: "9. Health Disclaimer",
@@ -98,7 +98,7 @@ export const PrivacyPolicyModal = ({ privacyVisible, setPrivacyVisible }) => (
           </TouchableOpacity>
         </View>
 
-        <Text style={modalStyles.lastUpdated}>Last updated: October 2026</Text>
+        <Text style={modalStyles.lastUpdated}>Last updated: December 20, 2026</Text>
 
         <ScrollView
           style={modalStyles.scroll}

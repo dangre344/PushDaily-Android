@@ -1475,23 +1475,6 @@ function buildProfileLine(raw) {
   if (inj.length) {
     line += ` Injuries / pain: ${inj.join(", ")}. Avoid loading these areas, suggest safer alternatives and the app's recovery workouts, and recommend seeing a doctor or physio if pain persists.`;
   }
-  // Food profile from the app's Pro form: shapes meal ideas and recipes.
-  const f = p.food && typeof p.food === "object" ? p.food : null;
-  if (f) {
-    const t = (v, n = 30) => (typeof v === "string" ? v.slice(0, n) : "");
-    const bits2 = [];
-    if (t(f.diet)) bits2.push(`diet: ${t(f.diet)}`);
-    if (t(f.cuisine)) bits2.push(`cuisine: ${t(f.cuisine)}`);
-    if (t(f.cooking)) bits2.push(`cooking skill: ${t(f.cooking)}`);
-    if (t(f.activity)) bits2.push(`daily activity: ${t(f.activity)}`);
-    if (Number.isFinite(f.mealsPerDay)) bits2.push(`${Math.min(6, Math.max(1, f.mealsPerDay))} meals/day`);
-    if (Number.isFinite(f.targetKg) && f.targetKg > 20 && f.targetKg < 300) bits2.push(`target weight ${f.targetKg}kg`);
-    const avoid = Array.isArray(f.avoid) ? f.avoid.map((x) => t(x, 20)).filter(Boolean).slice(0, 6) : [];
-    if (avoid.length) bits2.push(`avoids: ${avoid.join(", ")}`);
-    if (bits2.length) {
-      line += ` Food profile — ${bits2.join("; ")}. Suggest meals from this cuisine that fit this diet (never suggest avoided foods or anything against the diet), match recipes to the cooking skill (no-cook/ready options if they don't cook), and size portions for the goal.`;
-    }
-  }
   // Set by the app when a woman has done the Pregnancy / Post Pregnancy plan.
   const m = p.motherhood;
   const since = /^\d{4}-\d{2}-\d{2}$/.test(String(m?.lastDone || "")) ? ` (last on ${m.lastDone})` : "";

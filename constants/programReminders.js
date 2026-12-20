@@ -183,19 +183,24 @@ async function rebuild() {
   const { tipFor } = require("./fatLossTips");
   const { fuelFor } = require("./mealTiming");
   await cancelJack(TYPE);
+  // Two programs at once: one nudge of each kind a day, not two.
+  const sent = new Set();
   for (const prog of P.PROGRAMS) {
     if (!prog.reminders || !P.remindersOn(prog.key)) continue;
     const state = P.programState(prog.key);
     const plan = planReminders({
       prog,
       state,
-      tipFor: (d) => (prog.habits ? tipFor(d) : null),
+      tipFor: (d) => (prog.habits ? tipFor(d, prog.key) : null),
       canOpen: (d) => !P.dayNeedsPro(prog.key, d),
       minutesFor: (d) => P.getDayPlan(prog.key, d)?.minutes || null,
       workoutAt: P.usualWorkoutTime(prog.key) || preferredTime(),
       fuelFor: (d) => (prog.habits ? fuelFor(d) : null),
     });
     for (const r of plan) {
+      const once = `${r.at.toDateString()} ${r.data.kind}`;
+      if (sent.has(once)) continue;
+      sent.add(once);
       try {
         await scheduleJack({
           type: TYPE,

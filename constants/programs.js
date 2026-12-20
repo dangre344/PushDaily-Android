@@ -1,8 +1,8 @@
 import { workoutListGlobal } from "./Constants";
 
 // ─── Day-by-day plans: first push-up, first pull-up, 2-minute plank, and the
-// 28-Day Fat Loss Pro program ───────────────────────────────────────────────
-// Short beginner programs (10-12 days) and one 28-day Pro program, with rest days. Unlike every other workout they
+// 28-Day Fat Loss and 28-Day Body Sculpt Pro programs ───────────────────────────────────────────────
+// Short beginner programs (10-12 days) and two 28-day Pro programs, with rest days. Unlike every other workout they
 // remember where you are:
 //
 //   • Progress moves when you FINISH a workout day, not with the calendar.
@@ -157,7 +157,9 @@ const PLANK_WORKOUTS = {
 
 // 28-Day Fat Loss (Pro) · 4 weeks of: 5 workouts, an active-recovery day,
 // a rest day. Week 4 ends with the Day 28 "finish line" instead of a rest.
-// Low impact in week 1, then more rounds and jumping moves each week.
+// For beginners: no jumping in weeks 1-2, short light jumps from week 3, and
+// no full burpees, jump lunges or V-ups. Each week mixes strength (legs, push,
+// back, core) with cardio, and adds time or rounds to moves already learned.
 // Every move is already in the app (with videos); no equipment.
 const FL_WARM = [T("Arm Circles", "HIIT", 20), R("Marching in Place", "Legs", 20)];
 const FL_COOL = [T("Hamstring Stretch", "Mobility & Flexibility", 30), T("Child's Pose Breathing", "Mobility & Flexibility", 30)];
@@ -173,36 +175,80 @@ const RECOVERY = (title) =>
     T("Cobra Stretch Hold", "Mobility & Flexibility", 30),
     T("Child's Pose Breathing", "Mobility & Flexibility", 40),
   ]);
+const MARCH = T("Marching in Place", "HIIT", 40);
 const FATLOSS_WORKOUTS = {
-  // Week 1 · Kick-start (low impact)
-  1: FL("Fat-burn basics", 2, [T("Jumping Jacks", "HIIT", 30), R("Bodyweight Squats", "Legs", 12), T("Mountain Climbers (Slow)", "HIIT", 20), R("Glute Bridges", "Legs", 12)], [T("Plank", "Abs", 20)]),
-  2: FL("Low-impact cardio", 2, [T("Side Steps", "HIIT", 30), T("Butt Kicks", "HIIT", 30), R("Step Back Lunges", "Legs", 10), R("Standing Toe Touch", "HIIT", 10), T("High Knees", "HIIT", 20)]),
-  3: FL("Legs & core", 2, [R("Bodyweight Squats", "Legs", 15), R("Lunges", "Legs", 10), T("Wall Sit", "Legs", 30), R("Crunches", "Abs", 12), T("Flutter Kicks", "Abs", 20)]),
-  4: FL("Cardio circuit", 2, [T("Jumping Jacks", "HIIT", 40), T("High Knees", "HIIT", 30), T("Punches", "Upper Body", 30), T("Mountain Climbers (Slow)", "HIIT", 30), R("Glute Bridges", "Legs", 15)]),
-  5: FL("Full-body burn", 2, [R("Bodyweight Squats", "Legs", 15), R("Knee Push-Ups", "Upper Body", 10), T("Butt Kicks", "HIIT", 30), R("Reverse Crunches", "Abs", 12)], [T("Plank", "Abs", 25)]),
+  // Week 1 · Kick-start: no jumping, wall push-ups, 2 rounds
+  1: FL("Full-body basics", 2, [R("Bodyweight Squats", "Legs", 10), R("Wall Push-Ups", "Upper Body", 10), T("Side Steps", "HIIT", 30), R("Glute Bridges", "Legs", 12), R("Bird Dog", "Posture Correction", 8)], [T("Plank", "Abs", 15)]),
+  2: FL("Low-impact cardio", 2, [T("Side Steps", "HIIT", 30), T("Punches", "Upper Body", 30), MARCH, R("Standing Toe Touch", "HIIT", 10), R("Squat to Calf Raise", "Legs", 10), R("Skater Steps", "HIIT", 10)]),
+  3: FL("Legs, back & core", 2, [R("Step Back Lunges", "Legs", 8), R("Superman", "Back", 8), R("Calf Raises", "Legs", 12), R("Dead Bug", "Posture Correction", 8), R("Glute Bridges", "Legs", 12)], [T("Wall Sit", "Legs", 20)]),
+  4: FL("Easy cardio boxing", 2, [T("Punches", "Upper Body", 30), T("Side Steps", "HIIT", 30), R("Bodyweight Squats", "Legs", 10), T("Shadow Boxing", "Upper Body", 30), MARCH, R("Standing Toe Touch", "HIIT", 10)]),
+  5: FL("Full-body circuit", 2, [R("Bodyweight Squats", "Legs", 12), R("Incline Push-Ups", "Upper Body", 8), R("Reverse Snow Angels", "Back", 8), R("Skater Steps", "HIIT", 12), R("Crunches", "Abs", 10)], [T("Plank", "Abs", 20)]),
   6: RECOVERY("Active recovery"),
-  // Week 2 · Build the burn (3 rounds)
-  8: FL("HIIT starter", 3, [T("Jumping Jacks", "HIIT", 30), R("Jump Squats", "HIIT", 10), T("Mountain Climbers", "HIIT", 30), T("Fast Feet", "HIIT", 20)], [T("Plank", "Abs", 30)]),
-  9: FL("Lower-body burn", 3, [R("Squat Pulses", "Legs", 15), R("Curtsy Lunges", "Legs", 10), R("Glute Bridges", "Legs", 15), R("Calf Raises", "Legs", 15)], [T("Wall Sit", "Legs", 40)]),
-  10: FL("Core cardio", 3, [T("High Knees", "HIIT", 30), R("Bicycle Crunches", "Abs", 12), R("Plank Shoulder Taps", "Abs", 12), R("Toe Touch Crunch", "HIIT", 12)]),
-  11: FL("Full-body circuit", 3, [R("Burpees (Half)", "HIIT", 8), R("Knee Push-Ups", "Upper Body", 10), R("Lunges", "Legs", 12), R("Skater Steps", "HIIT", 12)]),
-  12: FL("Cardio boxing", 3, [T("Shadow Boxing", "Upper Body", 40), T("Punches Fast", "Upper Body", 30), T("Butt Kicks", "HIIT", 30), T("Side Steps", "HIIT", 30)], [T("Plank", "Abs", 30)]),
+  // Week 2 · Build the burn: 3 rounds, still gentle on the joints
+  8: FL("Full-body strength", 3, [R("Bodyweight Squats", "Legs", 12), R("Incline Push-Ups", "Upper Body", 8), R("Glute Bridges", "Legs", 15), R("Superman", "Back", 10)], [T("Plank", "Abs", 20)]),
+  9: FL("Low-impact intervals", 3, [T("Side Steps", "HIIT", 40), T("Punches Fast", "Upper Body", 30), R("Squat to Calf Raise", "Legs", 12), T("Mountain Climbers (Slow)", "HIIT", 20), MARCH]),
+  10: FL("Legs & core", 3, [R("Step Back Lunges", "Legs", 10), R("Donkey Kicks (Left)", "Glutes", 10), R("Donkey Kicks (Right)", "Glutes", 10), R("Bicycle Crunches", "Abs", 10)], [T("Wall Sit", "Legs", 25)]),
+  11: FL("Cardio boxing", 3, [T("Shadow Boxing", "Upper Body", 40), R("Skater Steps", "HIIT", 12), T("Punches Fast", "Upper Body", 30), T("Side Steps", "HIIT", 40), R("Standing Toe Touch", "HIIT", 12)]),
+  12: FL("Full-body circuit", 3, [R("Bodyweight Squats", "Legs", 15), R("Knee Push-Ups", "Upper Body", 6), R("Reverse Snow Angels", "Back", 10), T("Mountain Climbers (Slow)", "HIIT", 25)], [T("Plank", "Abs", 25)]),
   13: RECOVERY("Active recovery"),
-  // Week 3 · Push harder
-  15: FL("Interval blast", 3, [R("Burpees (Half)", "HIIT", 10), T("High Knees", "HIIT", 40), R("Jump Squats", "HIIT", 12), T("Mountain Climbers", "HIIT", 40)]),
-  16: FL("Legs & glutes", 3, [R("Jump Squats", "HIIT", 12), R("Step Back Lunges", "Legs", 14), R("Lateral Lunges", "Legs", 12), R("Single Leg Glute Bridges (Left)", "Legs", 10), R("Single Leg Glute Bridges (Right)", "Legs", 10)]),
-  17: FL("Core burner", 3, [R("Leg Raises", "Abs", 12), R("Bicycle Crunches", "Abs", 16), R("Plank to Knee Tap", "Abs", 12), T("Flutter Kicks", "Abs", 30)], [T("Hollow Hold", "Abs", 20)]),
-  18: FL("Total-body HIIT", 3, [R("Burpees", "HIIT", 8), T("Plank Jacks", "HIIT", 30), R("Skater Bounds", "HIIT", 12), R("Push-Ups", "HIIT", 10)]),
-  19: FL("Cardio endurance", 3, [T("Jumping Jacks", "HIIT", 45), T("Fast Feet", "HIIT", 30), R("Skater Steps", "HIIT", 14), T("Butt Kicks", "HIIT", 40), T("Mountain Climbers", "HIIT", 30)]),
+  // Week 3 · Push harder: the first light jumps, in short bursts
+  15: FL("Full-body strength", 3, [R("Bodyweight Squats", "Legs", 15), R("Knee Push-Ups", "Upper Body", 8), R("Step Back Lunges", "Legs", 10), R("Superman", "Back", 12), R("Marching Glute Bridge", "Glutes", 12)], [T("Plank", "Abs", 30)]),
+  16: FL("Cardio intervals", 3, [T("Jumping Jacks", "HIIT", 25), T("Side Steps", "HIIT", 40), T("High Knees", "HIIT", 20), T("Punches Fast", "Upper Body", 40), R("Squat to Calf Raise", "Legs", 12)]),
+  17: FL("Core & back", 3, [R("Bicycle Crunches", "Abs", 12), R("Bird Dog", "Posture Correction", 10), R("Reverse Crunches", "Abs", 12), R("Reverse Snow Angels", "Back", 12)], [T("Side Plank (Left)", "Abs", 15), T("Side Plank (Right)", "Abs", 15), T("Plank", "Abs", 30)]),
+  18: FL("Legs & glutes", 3, [R("Squat Pulses", "Legs", 12), R("Curtsy Lunges", "Legs", 8), R("Hip Thrust", "Glutes", 12), R("Side Leg Raises (Left)", "Legs", 12), R("Side Leg Raises (Right)", "Legs", 12)], [T("Wall Sit", "Legs", 35)]),
+  19: FL("Cardio boxing plus", 3, [T("Shadow Boxing", "Upper Body", 45), T("Jumping Jacks", "HIIT", 30), R("Skater Steps", "HIIT", 14), T("Butt Kicks", "HIIT", 25), T("Mountain Climbers (Slow)", "HIIT", 30)]),
   20: RECOVERY("Active recovery"),
-  // Week 4 · Finish strong
-  22: FL("Max-burn intervals", 3, [R("Burpees", "HIIT", 10), R("Jump Lunges", "HIIT", 12), T("High Knees", "HIIT", 45), T("Plank Jacks", "HIIT", 30)]),
-  23: FL("Lower-body power", 3, [R("Jump Squats", "HIIT", 15), R("Curtsy Lunges", "Legs", 12), R("Plie Squats", "Legs", 15), T("Squat Hold", "HIIT", 30), R("Calf Raises", "Legs", 20)]),
-  24: FL("Core & cardio", 3, [T("Mountain Climbers", "HIIT", 40), R("Bicycle Crunches", "Abs", 16), R("Plank Shoulder Taps", "Abs", 16), R("V-Ups", "Abs", 10), T("High Knees", "HIIT", 30)]),
-  25: FL("Full-body strength", 3, [R("Push-Ups", "HIIT", 12), R("Walking Lunges", "Glutes", 14), R("Plank Up-Down", "Upper Body", 10), R("Hip Thrust", "Glutes", 15), T("Superman Hold", "Upper Body", 30)]),
-  26: FL("Cardio finisher", 3, [T("Jumping Jacks", "HIIT", 45), R("Burpees (Half)", "HIIT", 12), R("Skater Bounds", "HIIT", 14), T("Fast Feet", "HIIT", 40)]),
+  // Week 4 · Finish strong: longer sets of the same moves, nothing advanced
+  22: FL("Full-body strength", 3, [R("Plie Squats", "Legs", 15), R("Knee Push-Ups", "Upper Body", 10), R("Step Back Lunges", "Legs", 12), T("Superman Hold", "Upper Body", 20), R("Hip Thrust", "Glutes", 15)], [T("Plank", "Abs", 35)]),
+  23: FL("Cardio intervals", 3, [T("Jumping Jacks", "HIIT", 35), R("Bodyweight Squats", "Legs", 12), T("High Knees", "HIIT", 25), T("Punches Fast", "Upper Body", 40), T("Fast Feet", "HIIT", 20)]),
+  24: FL("Core & back", 3, [R("Bicycle Crunches", "Abs", 14), R("Dead Bug", "Posture Correction", 12), R("Plank Shoulder Taps", "Abs", 10), R("Reverse Snow Angels", "Back", 12)], [T("Side Plank (Left)", "Abs", 20), T("Side Plank (Right)", "Abs", 20), T("Plank", "Abs", 40)]),
+  25: FL("Legs & glutes", 3, [R("Lateral Lunges", "Legs", 10), R("Squat Pulses", "Legs", 15), R("Marching Glute Bridge", "Glutes", 14), R("Curtsy Lunges", "Legs", 10), R("Calf Raises", "Legs", 20)], [T("Wall Sit", "Legs", 40)]),
+  26: FL("Total-body circuit", 3, [R("Burpees (Half)", "HIIT", 6), R("Knee Push-Ups", "Upper Body", 10), R("Skater Steps", "HIIT", 16), T("Mountain Climbers (Slow)", "HIIT", 30), R("Squat to Calf Raise", "Legs", 15)], [T("Plank", "Abs", 40)]),
   27: RECOVERY("Active recovery"),
-  28: TEST("Finish line: your best effort", [...FL_WARM, ...rounds(3, [R("Burpees", "HIIT", 10), R("Jump Squats", "HIIT", 15), T("Mountain Climbers", "HIIT", 40), T("High Knees", "HIIT", 40)]), T("Plank", "Abs", 45), ...FL_COOL]),
+  28: TEST("Finish line: your best effort", [...FL_WARM, ...rounds(3, [R("Bodyweight Squats", "Legs", 15), T("Jumping Jacks", "HIIT", 40), R("Knee Push-Ups", "Upper Body", 10), T("High Knees", "HIIT", 30), R("Glute Bridges", "Legs", 15)]), T("Plank", "Abs", 45), ...FL_COOL]),
+};
+
+// 28-Day Body Sculpt (Pro, made for women) · same weekly rhythm as Fat Loss:
+// 5 workouts, a light day, a rest day. Each week trains chest & arms, waist &
+// core, hips & glutes, neck & posture, then the full body. No jumping at all.
+// One-sided moves always come as a left + right pair.
+const SC_WARM = [R("Shoulder Rolls", "Posture Correction", 10), R("Marching in Place", "Legs", 20)];
+const SC_COOL = [T("Chest Stretch", "Posture Correction", 30), T("Child's Pose Breathing", "Mobility & Flexibility", 30)];
+const SC = (title, n, circuit, finisher = []) => WORKOUT(title, [...SC_WARM, ...rounds(n, circuit), ...finisher, ...SC_COOL]);
+const SIDE_PLANKS = (sec) => [T("Side Plank (Left)", "Abs", sec), T("Side Plank (Right)", "Abs", sec)];
+const DONKEY = (n) => [R("Donkey Kicks (Left)", "Glutes", n), R("Donkey Kicks (Right)", "Glutes", n)];
+const HYDRANT = (n) => [R("Fire Hydrants (Left)", "Glutes", n), R("Fire Hydrants (Right)", "Glutes", n)];
+const SIDE_LEGS = (n) => [R("Side Leg Raises (Left)", "Legs", n), R("Side Leg Raises (Right)", "Legs", n)];
+const SCULPT_WORKOUTS = {
+  // Week 1 · Learn the moves (2 rounds)
+  1: SC("Chest & arms", 2, [R("Wall Push-Ups", "Upper Body", 10), R("Side Arm Raises", "Shoulder", 10), R("Shoulder Blade Squeeze", "Posture Correction", 10), R("Wall Tricep Push Ups", "Arms", 8)], [T("Plank", "Abs", 15)]),
+  2: SC("Waist & core", 2, [T("Side Steps", "HIIT", 30), R("Dead Bug", "Posture Correction", 8), R("Crunches", "Abs", 10), R("Bird Dog", "Posture Correction", 8), R("Standing Toe Touch", "HIIT", 10)]),
+  3: SC("Hips & glutes", 2, [R("Bodyweight Squats", "Legs", 10), R("Glute Bridges", "Legs", 12), ...DONKEY(8)], [T("Wall Sit", "Legs", 20)]),
+  4: SC("Neck & posture", 2, [R("Gentle Chin Tucks", "Neck Recovery", 8), R("Wall Angels", "Posture Correction", 8), R("Reverse Snow Angels", "Back", 8), T("Punches", "Upper Body", 30)], [T("Neck Side Stretch", "Posture Correction", 30)]),
+  5: SC("Full-body tone", 2, [R("Squat to Calf Raise", "Legs", 10), R("Incline Push-Ups", "Upper Body", 8), R("Glute Bridges", "Legs", 12), T("Side Steps", "HIIT", 30), R("Superman", "Back", 8)], [T("Plank", "Abs", 20)]),
+  6: RECOVERY("Active recovery"),
+  // Week 2 · Build strength (3 rounds)
+  8: SC("Chest & arms", 3, [R("Incline Push-Ups", "Upper Body", 8), R("Front Arm Raises", "Shoulder", 10), R("Side Arm Raises", "Shoulder", 10), R("Wall Tricep Push Ups", "Arms", 10)], [T("Plank", "Abs", 20)]),
+  9: SC("Waist & core", 3, [T("Side Steps", "HIIT", 40), R("Dead Bug", "Posture Correction", 10), R("Bicycle Crunches", "Abs", 10), T("Shadow Boxing", "Upper Body", 30)], SIDE_PLANKS(10)),
+  10: SC("Hips & glutes", 3, [R("Plie Squats", "Legs", 10), R("Marching Glute Bridge", "Glutes", 10), ...HYDRANT(10)], [T("Wall Sit", "Legs", 25)]),
+  11: SC("Neck & posture", 3, [R("Gentle Chin Tucks", "Neck Recovery", 10), R("Wall Angels", "Posture Correction", 10), R("Superman", "Back", 10), T("Punches", "Upper Body", 40)], [T("Neck Side Stretch", "Posture Correction", 30)]),
+  12: SC("Full-body tone", 3, [R("Step Back Lunges", "Legs", 10), R("Knee Push-Ups", "Upper Body", 6), R("Glute Bridges", "Legs", 15), R("Reverse Snow Angels", "Back", 10), R("Skater Steps", "HIIT", 12)], [T("Plank", "Abs", 25)]),
+  13: RECOVERY("Active recovery"),
+  // Week 3 · Shape & tone
+  15: SC("Chest & arms", 3, [R("Knee Push-Ups", "Upper Body", 8), R("Side Arm Raises", "Shoulder", 12), R("Shoulder Blade Squeeze", "Posture Correction", 12), R("Plank Shoulder Tap", "Upper Body", 8), R("Wall Tricep Push Ups", "Arms", 12)], [T("Plank", "Abs", 30)]),
+  16: SC("Waist & core", 3, [R("Skater Steps", "HIIT", 14), R("Bicycle Crunches", "Abs", 12), R("Reverse Crunches", "Abs", 10), T("Shadow Boxing", "Upper Body", 40)], SIDE_PLANKS(15)),
+  17: SC("Hips & glutes", 3, [R("Curtsy Lunges", "Legs", 8), R("Frog Pumps", "Glutes", 15), ...SIDE_LEGS(12), R("Squat Pulses", "Legs", 10)], [T("Glute Bridge Hold", "Glutes", 25)]),
+  18: SC("Neck & posture", 3, [R("Gentle Chin Tucks", "Neck Recovery", 10), R("Reverse Snow Angels", "Back", 12), R("Bird Dog", "Posture Correction", 12), R("Wall Angels", "Posture Correction", 12), T("Punches Fast", "Upper Body", 30)], [T("Neck Side Stretch", "Posture Correction", 30)]),
+  19: SC("Full-body tone", 3, [R("Squat to Calf Raise", "Legs", 14), R("Knee Push-Ups", "Upper Body", 8), R("Lateral Lunges", "Legs", 10), R("Superman", "Back", 12), T("Side Steps", "HIIT", 40)], [T("Plank", "Abs", 30)]),
+  20: RECOVERY("Active recovery"),
+  // Week 4 · Stand tall: longer sets of moves already learned
+  22: SC("Chest & arms", 3, [R("Knee Push-Ups", "Upper Body", 10), R("Front Arm Raises", "Shoulder", 14), R("Side Arm Raises", "Shoulder", 14), R("Plank Shoulder Tap", "Upper Body", 10), R("Wall Tricep Push Ups", "Arms", 14)], [T("Plank", "Abs", 35)]),
+  23: SC("Waist & core", 3, [T("Side Steps", "HIIT", 45), R("Bicycle Crunches", "Abs", 14), R("Dead Bug", "Posture Correction", 12), R("Reverse Crunches", "Abs", 12), T("Shadow Boxing", "Upper Body", 45)], SIDE_PLANKS(20)),
+  24: SC("Hips & glutes", 3, [R("Plie Squats", "Legs", 15), R("Curtsy Lunges", "Legs", 10), ...DONKEY(12), R("Frog Pumps", "Glutes", 18)], [T("Glute Bridge Hold", "Glutes", 35)]),
+  25: SC("Neck & posture", 3, [R("Gentle Chin Tucks", "Neck Recovery", 12), R("Wall Angels", "Posture Correction", 12), T("Superman Hold", "Upper Body", 20), R("Shoulder Blade Squeeze", "Posture Correction", 14), T("Punches Fast", "Upper Body", 40)], [T("Neck Side Stretch", "Posture Correction", 30)]),
+  26: SC("Full-body tone", 3, [R("Step Back Lunges", "Legs", 12), R("Knee Push-Ups", "Upper Body", 10), R("Marching Glute Bridge", "Glutes", 14), R("Skater Steps", "HIIT", 16), R("Reverse Snow Angels", "Back", 12)], [T("Plank", "Abs", 40)]),
+  27: RECOVERY("Active recovery"),
+  28: TEST("Finish line: head to toe", [...SC_WARM, ...rounds(3, [R("Squat to Calf Raise", "Legs", 15), R("Knee Push-Ups", "Upper Body", 10), R("Glute Bridges", "Legs", 18), R("Bicycle Crunches", "Abs", 14), R("Superman", "Back", 12)]), T("Plank", "Abs", 45), ...SC_COOL]),
 };
 
 // Each plan is split into short named phases (the calendar's rows).
@@ -234,6 +280,12 @@ const FATLOSS_PHASES = [
   { title: "Week 2 · Build the burn", from: 8, to: 14 },
   { title: "Week 3 · Push harder", from: 15, to: 21 },
   { title: "Week 4 · Finish strong", from: 22, to: 28 },
+];
+const SCULPT_PHASES = [
+  { title: "Week 1 · Learn the moves", from: 1, to: 7 },
+  { title: "Week 2 · Build strength", from: 8, to: 14 },
+  { title: "Week 3 · Shape & tone", from: 15, to: 21 },
+  { title: "Week 4 · Stand tall", from: 22, to: 28 },
 ];
 const PULLUP_PHASES = [
   { title: "Pulling basics", from: 1, to: 3 },
@@ -335,10 +387,61 @@ const PROGRAM_LIST = [
       ["leaf-outline", "Recovery days\nbuilt in"],
       ["checkbox-outline", "Daily habits\n& snack ideas"],
     ],
-    howNote: "Results vary from person to person. This is general fitness guidance, not medical advice: check with a doctor first if you have a health condition or injury, or are pregnant.",
+    howNote: "Made for beginners: no jumping until week 3, and you can march in place instead of any jump. Results vary from person to person, and food, sleep and daily movement matter as much as workouts. This is general fitness guidance, not medical advice: check with a doctor first if you have a health condition or injury, or are pregnant.",
     next: { session: "express7", label: "Express workouts" },
     keywords: "fat loss weight loss lose weight belly fat burn calories cardio hiit 28 day challenge slim lean",
     days: buildDays(28, FATLOSS_WORKOUTS, FATLOSS_PHASES),
+  },
+  {
+    key: "sculpt",
+    // "Sculpt", not "perfect figure": no promised shape or size, no claims that
+    // an exercise changes the bust or jawline (Google Play health policy).
+    title: "28-Day Body Sculpt",
+    headline: "Chest, waist, hips & posture",
+    goal: "28 days of toning workouts and healthy habits",
+    eyebrow: "PRO PROGRAM FOR WOMEN",
+    minutesLabel: "10–25 min/day",
+    gradient: ["#C084FC", "#7E22CE"],
+    color: "#9333EA",
+    poster: require("../assets/images/program/sculpt_tall.webp"),
+    mark: require("../assets/images/program/sculpt_mark.png"),
+    credit: { workoutId: 7, bodyPart: "HIIT" },
+    phases: SCULPT_PHASES,
+    pro: { freeDays: 0 }, // every day needs Pro, like Fat Loss
+    journey: {
+      title: "Your 28-day journey",
+      subtitle: "Four weeks of toning, posture and self-care",
+      weeks: [
+        "Learn each move at an easy pace.",
+        "Add a round and feel steadier.",
+        "New moves for your hips, waist and arms.",
+        "Put it all together and finish strong.",
+      ],
+      gets: [
+        ["body", "Chest, waist, hips & back"],
+        ["happy", "Neck & posture days"],
+        ["walk", "No jumping at all"],
+        ["checkbox", "Daily self-care habit"],
+        ["restaurant", "Snack ideas, veg options too"],
+        ["notifications", "Workout & water reminders"],
+      ],
+      helps: [
+        ["barbell", "Strength", "Regular training can help your chest, core, hips and arms feel firmer and stronger."],
+        ["accessibility", "Posture", "Neck and upper-back moves can help you stand taller, with your chin and shoulders in line."],
+        ["sparkles", "Confidence", "Moving, sleeping well and caring for yourself can help you feel good in your body."],
+      ],
+    },
+    habits: true,
+    reminders: true,
+    how: [
+      ["body-outline", "5 workouts\na week"],
+      ["leaf-outline", "Recovery days\nbuilt in"],
+      ["sparkles-outline", "Daily self-care\n& snack ideas"],
+    ],
+    howNote: "Every body is different and results vary. Exercise builds muscle, but it can't choose where you lose fat, and bust size and jaw shape are mostly genetic. This is general fitness guidance, not medical advice: check with a doctor first if you have a health condition or injury. If you are pregnant or gave birth recently, use the Pregnancy or Post Pregnancy workouts instead.",
+    next: { session: "booty", label: "Booty workout" },
+    keywords: "women woman female ladies girls perfect figure body shape hourglass toned tone slim waist hips glutes chest bust jawline jaw neck face posture beauty",
+    days: buildDays(28, SCULPT_WORKOUTS, SCULPT_PHASES),
   },
 ];
 

@@ -1,7 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { Image } from "expo-image";
-import { useRouter } from "expo-router";
+import { Redirect, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -46,6 +46,7 @@ import { NutritionTableMock } from "./LabelMocks";
 import ScanIntro from "./ScanIntro";
 import ScannedList from "./ScannedList";
 import { successHaptic, tapHaptic, warningHaptic } from "../../constants/haptics";
+import { FOOD_SCAN_ENABLED } from "../../constants/features";
 import { isProActive } from "../../constants/pro";
 import { trackEvent, trackScreen } from "../../constants/mixpanel";
 import { scaling } from "../../constants/useScaling";
@@ -77,7 +78,12 @@ const READ_ERRORS = {
     "Couldn't read that label. Move closer, hold steady and avoid glare.",
 };
 
-export default function FoodScanScreen() {
+/** Hidden feature: any old link to the scanner goes home instead. */
+export default function FoodScanRoute() {
+  return FOOD_SCAN_ENABLED ? <FoodScanScreen /> : <Redirect href="/home" />;
+}
+
+function FoodScanScreen() {
   const router = useRouter();
   const camera = useRef(null);
 

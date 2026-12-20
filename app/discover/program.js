@@ -601,7 +601,7 @@ function ProUnlockLine({ prog, onPress }) {
 
 // ── Today's habits (Pro programs): water, a walk and one small habit ────────
 function HabitsCard({ prog, day, onChange }) {
-  const tip = tipFor(day);
+  const tip = tipFor(day, prog.key);
   const [ticked, setTicked] = useState(() => habitsFor(prog.key));
   const items = [...DAILY_HABITS, { id: "tip", icon: "sparkles", label: tip.habit }];
   const done = items.filter((h) => ticked.includes(h.id)).length;
