@@ -76,7 +76,7 @@ const fmtDate = (t) => {
 };
 
 // Looks per offer theme (RevenueCat offering metadata "theme").
-const THEMES = {
+export const THEMES = {
   default: {
     hero: ["#FF8A4C", "#FF6B35", "#E8452C"],
     cta: ["#FF8A4C", "#FF6B35", "#E8452C"],

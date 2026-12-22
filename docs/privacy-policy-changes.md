@@ -75,7 +75,7 @@ Usage Data is collected automatically and may include:
 - **Whether You recently did the Pregnancy or Post Pregnancy plan, so the advice is safer for You**
 - **Your workout summary, if You ask for a progress review**
 
-**Period tracking data is never included. Replies are general fitness guidance, not medical advice. Older versions of the app also sent the text of chat messages, and the answers to an optional food preferences form, to Our analytics provider. The form is no longer part of the app and the latest version does neither, so please update the app.**
+**Data from the period tracker is never included. Replies are general fitness guidance, not medical advice. Your chat messages and the AI trainer's replies are also sent to Our analytics provider (Mixpanel), so We can find and fix wrong answers. This includes anything You type in the chat, so please leave out details You do not want to share. Older versions of the app also sent it the answers to an optional food preferences form, which is no longer part of the app.**
 
 ### Push-Up Leaderboard
 
@@ -147,7 +147,7 @@ We may share your data:
 - **RevenueCat: subscription status and purchase history**
 - **Google Firebase: anonymous sign-in, crash reports, notifications, app settings and campaign measurement**
 - **Google AdMob: advertising**
-- **Mixpanel: app usage, Pro status and purchase steps (plan and price, never payment details), name, gender, age, height, weight, goal, fitness level, and food-scan results**
+- **Mixpanel: app usage, Pro status and purchase steps (plan and price, never payment details), name, gender, age, height, weight, goal, fitness level, food-scan results, and chat messages with the AI trainer and its replies**
 - **Google Gemini and Groq: AI replies and label reading**
 - **Cloudflare: Our server. It counts AI requests by user ID and by network. Network addresses used for this are stored only in scrambled (hashed) form.**
 - **Supabase: Our database for the leaderboard, subscription status, pre-registrations and usage counts**

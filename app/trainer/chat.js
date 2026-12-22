@@ -443,8 +443,9 @@ export default function TrainerChat() {
     if (recs && (WANTS_WORKOUT.test(text) || PLAN_INTENT.test(text))) {
       setInput("");
       setMessages((prev) => [{ id: newId("u"), role: "user", text, time: timeNow() }, ...prev]);
-      trackEvent("Trainer Message Sent", { length: text.length, isQuickQuestion: typeof raw === "string" });
+      trackEvent("Trainer Message Sent", { message: text.slice(0, 500), length: text.length, isQuickQuestion: typeof raw === "string" });
       trackEvent("Chat Recommendations Shown", {
+        question: text.slice(0, 200),
         items: recs.items.map((i) => i.ref).join(","),
         source: "local",
       });
@@ -469,6 +470,7 @@ export default function TrainerChat() {
     setMessages((prev) => [userMsg, ...prev]);
 
     trackEvent("Trainer Message Sent", {
+      message: text.slice(0, 500),
       length: text.length,
       isQuickQuestion: typeof raw === "string",
     });
@@ -519,8 +521,11 @@ export default function TrainerChat() {
     const reply =
       result?.text || "Hmm, something went wrong. Please try again.";
 
-    // Never the chat text itself: people mention injuries and other health details.
+    // Question + answer, to debug Jack's replies (capped for Mixpanel limits).
+    // The privacy policy says this text is sent: keep the two in step.
     trackEvent("Trainer Reply", {
+      question: text.slice(0, 300),
+      response: String(reply).slice(0, 500),
       source: result?.source || "unknown", // "ai" | "rule" | "error" | ...
     });
 
@@ -529,6 +534,7 @@ export default function TrainerChat() {
     const rec = recs && result?.source !== "error" ? recs : null;
     if (rec) {
       trackEvent("Chat Recommendations Shown", {
+        question: text.slice(0, 200),
         items: rec.items.map((i) => i.ref).join(","),
         source: "after_ai",
       });

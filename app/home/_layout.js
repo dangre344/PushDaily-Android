@@ -16,6 +16,7 @@ import {
   markNavigationGone,
   markNavigationReady,
 } from "../../constants/jackNotifications";
+import OfferNudge from "../../components/pro/OfferNudge.js";
 import ProOfferDialog from "../../components/pro/ProOfferDialog.js";
 import TabTourOverlay, {
   hasSeenTabTour,
@@ -223,6 +224,7 @@ const CustomTabBar = ({ state, navigation }) => {
 // ═════════════════════════════════════════════════════════════════════════════
 export default function AppLayout() {
   const [showTour, setShowTour] = useState(false);
+  const [tab, setTab] = useState("Workouts");
   const { user } = useUser();
 
   // A notification tap that launched the app waits until this screen exists
@@ -293,7 +295,10 @@ export default function AppLayout() {
         screenListeners={({ route }) => ({
           // Bottom-tab switches keep the same /home pathname, so track them here.
           // Gated by the Remote Config flag inside trackScreen().
-          focus: () => trackScreen(route.name),
+          focus: () => {
+            setTab(route.name);
+            trackScreen(route.name);
+          },
         })}
       >
         <Tab.Screen name="Report" component={ProgressScreen} />
@@ -309,6 +314,8 @@ export default function AppLayout() {
       <TabTourOverlay visible={showTour} onDone={() => setShowTour(false)} />
       {/* Pro launch offer for free users; waits for the tab tour. */}
       <ProOfferDialog blocked={showTour} />
+      {/* Rare reminder of a live yearly offer, above the tab bar. */}
+      <OfferNudge tab={tab} blocked={showTour} />
     </SafeAreaView>
   );
 }
