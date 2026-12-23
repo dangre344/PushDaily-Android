@@ -42,6 +42,8 @@ import {
 import { initRemoteConfig } from "../constants/remoteConfig";
 import { switchToTab } from "../constants/tabNavigation";
 import TrainerBubble from "../components/TrainerBubble";
+import ProWelcome from "../components/pro/ProWelcome";
+import { markWidgetOpen } from "../constants/launchSource";
 import { useRouteTracking } from "../constants/useScreenTracking";
 import {
   markBackgrounded,
@@ -149,6 +151,7 @@ export default function RootLayout() {
         if (typeof tab !== "string" || !tab) return;
 
         Logger.log("[DeepLink] switching to tab:", tab);
+        markWidgetOpen(); // workouts in the next 30 min get from_widget: true
         trackEvent("Deep Link Opened", { tab, source: "widget" });
         setTimeout(() => switchToTab(tab), 450);
       } catch (e) {
@@ -338,6 +341,9 @@ export default function RootLayout() {
         {/* Draggable chat bubble, above every screen (hides itself on the
             chat, signup and camera routes). */}
         <TrainerBubble />
+
+        {/* "You're Pro now": once, right after a purchase. */}
+        <ProWelcome />
       </ThemeProvider>
 
       <ToastManager useModal={false} />

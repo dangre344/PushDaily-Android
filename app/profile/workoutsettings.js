@@ -18,6 +18,7 @@ import {
   setWorkoutSetting,
   VOICE_OPTIONS,
 } from "../../constants/workoutSettings";
+import { coachRemindersOn, setCoachRemindersOn } from "../../constants/coachReminders";
 import ThemeToggleButton from "./ThemeToggleButton";
 
 const ms = (n) => scaling().moderateScale(n);
@@ -61,6 +62,32 @@ const Chips = ({ options, value, onPick, suffix }) => (
     })}
   </View>
 );
+
+/** Water / walk / snack nudges between workouts (constants/coachReminders.js). */
+function CoachRemindersRow() {
+  const [on, setOn] = useState(coachRemindersOn);
+  return (
+    <View style={styles.switchRow}>
+      <RowHead
+        icon="walk-outline"
+        color="#10B981"
+        title="Healthy-habit reminders"
+        sub="Water, short walks and snack ideas. At most 1–2 a day"
+      />
+      <Switch
+        value={on}
+        onValueChange={(v) => {
+          selectionHaptic?.();
+          setOn(v);
+          setCoachRemindersOn(v);
+          trackEvent("Coach Reminders Toggled", { on: v });
+        }}
+        trackColor={{ true: colors.primary, false: colors.track }}
+        thumbColor="#FFFFFF"
+      />
+    </View>
+  );
+}
 
 /**
  * Notifications switch. On = permission granted. Android has no way for an app
@@ -165,6 +192,10 @@ export default function WorkoutSettingsScreen() {
             sub="Break between exercises (you can still add +20/+30)"
           />
           <Chips options={REST_OPTIONS} value={s.restSeconds} suffix="s" onPick={(v) => change("restSeconds", v)} />
+        </Section>
+
+        <Section title="Daily habits">
+          <CoachRemindersRow />
         </Section>
 
         <Section title="Sound & coaching">

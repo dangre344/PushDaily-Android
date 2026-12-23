@@ -9,6 +9,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import ProgramJourneySheet from "../../components/program/ProgramJourneySheet";
 import { colors, isDark } from "../../constants/colors";
 import { successHaptic, tapHaptic } from "../../constants/haptics";
+import { fromWidget } from "../../constants/launchSource";
 import { trackEvent } from "../../constants/mixpanel";
 import { DAILY_HABITS, tipFor } from "../../constants/fatLossTips";
 import { onProChange, openPro } from "../../constants/pro";
@@ -28,6 +29,7 @@ import {
   restartProgram,
   setHasBar,
   setRemindersOn,
+  startNextCycle,
   stopProgram,
   toggleHabit,
 } from "../../constants/programs";
@@ -143,7 +145,7 @@ export default function ProgramScreen() {
     tapHaptic();
     if (prog.reminders && !state.started) askNotificationsOnce();
     markStarted(prog.key);
-    trackEvent("Beginner Plan Day Started", { plan: prog.key, day: d.day, via, status: state.status });
+    trackEvent("Beginner Plan Day Started", { plan: prog.key, day: d.day, via, status: state.status, from_widget: fromWidget() });
     setPreview(null);
     router.push({
       pathname: "/workouts/workoutdetail",
@@ -291,7 +293,7 @@ export default function ProgramScreen() {
               </View>
               <View style={styles.heroStats}>
                 <Text style={styles.heroStat}>
-                  {state.status === "finished" ? "Plan complete" : `Day ${state.dayNumber} of ${total}`}
+                  {state.status === "finished" ? "Plan complete" : `${prog.cycles && state.cycle > 1 ? `Cycle ${state.cycle} · ` : ""}Day ${state.dayNumber} of ${total}`}
                 </Text>
                 <Text style={styles.heroStat}>
                   {state.doneCount}/{state.totalWorkouts} done
@@ -335,6 +337,12 @@ export default function ProgramScreen() {
           onRestart={() => {
             restartProgram(prog.key);
             trackEvent("Beginner Plan Restarted", { plan: prog.key, from: "finished" });
+            refresh();
+          }}
+          onNextCycle={(feel) => {
+            tapHaptic();
+            const next = startNextCycle(prog.key, feel);
+            trackEvent("Program Cycle Started", { plan: prog.key, cycle: next.cycle, level: next.level, feel });
             refresh();
           }}
           nextLabel={nextSession ? prog.next.label : null}
@@ -413,8 +421,44 @@ export default function ProgramScreen() {
 }
 
 // ── Today card: one clear thing to do (or not) today ────────────────────────
-function TodayCard({ prog, state, onStart, onUnlock, onExercise, onRepeat, onStretch, onRestart, nextLabel, onNext }) {
+function TodayCard({ prog, state, onStart, onUnlock, onExercise, onRepeat, onStretch, onRestart, onNextCycle, nextLabel, onNext }) {
   const { status, day, next } = state;
+
+  // Pro programs with cycles: the next 28 days are built from how this felt.
+  if (status === "finished" && prog.cycles && onNextCycle) {
+    return (
+      <View style={styles.card}>
+        <Text style={styles.bigEmoji}>🏆</Text>
+        <Text style={[styles.cardTitle, styles.centerText]}>Cycle {state.cycle} complete!</Text>
+        <Text style={[styles.cardSub, styles.centerText]}>
+          {state.totalWorkouts} workouts done. Your next 28 days use new moves for the same muscles. How did this cycle feel?
+        </Text>
+        {[
+          { feel: "easy", label: "Too easy", hint: "Harder moves, more reps", icon: "flash" },
+          { feel: "right", label: "Just right", hint: "New moves, a little more", icon: "thumbs-up" },
+          { feel: "hard", label: "Too hard", hint: "New moves, same effort", icon: "leaf" },
+        ].map((o) => (
+          <Pressable
+            key={o.feel}
+            onPress={() => onNextCycle(o.feel)}
+            accessibilityRole="button"
+            accessibilityLabel={`${o.label}: ${o.hint}`}
+            style={({ pressed }) => [styles.feelRow, { borderColor: prog.color }, pressed && styles.pressed]}
+          >
+            <Ionicons name={o.icon} size={ms(18)} color={prog.color} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.feelLabel}>{o.label}</Text>
+              <Text style={styles.feelHint}>{o.hint}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={ms(16)} color={colors.textLight} />
+          </Pressable>
+        ))}
+        <Pressable style={styles.textBtn} onPress={onRestart}>
+          <Text style={[styles.textBtnText, { color: prog.color }]}>Repeat the same 28 days</Text>
+        </Pressable>
+      </View>
+    );
+  }
 
   if (status === "finished") {
     return (
@@ -946,6 +990,18 @@ const styles = StyleSheet.create({
   },
   outlineText: { fontFamily: "OpenSans_700Bold", fontSize: ms(14) },
   textBtn: { alignSelf: "center", paddingVertical: 10, marginTop: 4 },
+  feelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    borderWidth: 1.5,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    marginTop: 10,
+  },
+  feelLabel: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(14), color: colors.text },
+  feelHint: { fontFamily: "OpenSans_500Medium", fontSize: ms(12), color: colors.textLight, marginTop: 1 },
   textBtnText: { fontFamily: "OpenSans_700Bold", fontSize: ms(13) },
   nextRow: {
     flexDirection: "row",

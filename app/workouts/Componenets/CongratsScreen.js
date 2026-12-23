@@ -31,6 +31,7 @@ import WeightUpdateSheet from "../../../components/weight/WeightUpdateSheet";
 import FirstWorkoutProCard from "../../../components/pro/FirstWorkoutProCard";
 import ProgramCongrats from "../../../components/program/ProgramCongrats";
 import { Logger } from "../../../constants/Logger";
+import { minutesSinceWidget, spendWidgetOpen } from "../../../constants/launchSource";
 import { trackEvent } from "../../../constants/mixpanel";
 import { workoutType } from "../../../constants/workoutType";
 import { markMotherhoodWorkout } from "../../../constants/motherhood";
@@ -57,6 +58,7 @@ const CongratsScreen = ({
   workoutCompletedWorkouts = [],
   userId,
   startTime,
+  fromWidget = false,
   onLeague,
 }) => {
   const { user } = useUser();
@@ -163,7 +165,7 @@ const CongratsScreen = ({
       ? Math.max(0, Math.round((Date.now() - startTime) / 1000))
       : 0;
 
-    trackEvent("Exercise Completed", {
+    const props = {
       userId: userId || "",
       bodyPart: workouts?.bodyPart || "",
       level: workouts?.level || "",
@@ -172,7 +174,14 @@ const CongratsScreen = ({
       completedCount,
       durationSec,
       durationMinutes: Math.round((durationSec / 60) * 10) / 10,
-    });
+      from_widget: !!fromWidget,
+    };
+    trackEvent("Exercise Completed", props);
+    // Home-screen widget funnel: its own event, once per widget tap.
+    if (fromWidget) {
+      trackEvent("Widget Workout Completed", { ...props, minutes_since_widget: minutesSinceWidget() });
+      spendWidgetOpen();
+    }
 
     // Lets Jack tailor chat advice for moms (stored on the device only).
     markMotherhoodWorkout(workouts?.bodyPart, user?.gender);

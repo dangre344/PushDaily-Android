@@ -277,7 +277,8 @@ export default function ProOfferDialog({ blocked = false }) {
       successHaptic();
       markOfferBought();
       trackEvent("Purchase Completed", { ...props, restored: !!res.restored });
-      setState("done");
+      setState("idle");
+      setData(null); // the Pro welcome screen opens on top
       return;
     }
     setState("idle");

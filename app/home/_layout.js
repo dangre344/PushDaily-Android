@@ -32,6 +32,7 @@ import { useUser } from "../../constants/UserContext.js";
 import { initPurchases } from "../../constants/pro";
 import { syncWaitlist } from "../../constants/proWaitlist";
 import { rememberWorkoutTime, syncProgramReminders } from "../../constants/programReminders";
+import { syncCoachReminders } from "../../constants/coachReminders";
 import { registerTabNavigation } from "../../constants/tabNavigation.js";
 import { scaling } from "../../constants/useScaling";
 import DiscoverScreen from "../discover/DiscoverScreen.js";
@@ -265,6 +266,7 @@ export default function AppLayout() {
       initPurchases();
       syncWaitlist(); // a pre-registration that couldn't upload earlier
       rememberWorkoutTime(user); // for the pre-workout fuel reminder
+      syncCoachReminders(user); // water / walk / snack nudges, capped (coachReminders.js)
       syncProgramReminders(); // the next 7 days of program nudges
     }, 1500);
   }, [user?._id]);

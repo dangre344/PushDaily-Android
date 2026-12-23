@@ -243,7 +243,6 @@ function OfferReveal({ data, theme, onClose }) {
   const { yearly, monthly, offer, headline } = data;
   const [revealed, setRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(false);
   const spin = useRef(new Animated.Value(0)).current;
   const orbIn = useRef(new Animated.Value(0)).current;
   const burst = useRef(new Animated.Value(0)).current;
@@ -306,7 +305,7 @@ function OfferReveal({ data, theme, onClose }) {
       successHaptic();
       markOfferBought();
       trackEvent("Purchase Completed", { ...props, restored: !!res.restored });
-      setDone(true);
+      onClose("purchased"); // the Pro welcome screen opens on top
       return;
     }
     if (res.pending) {
@@ -404,86 +403,74 @@ function OfferReveal({ data, theme, onClose }) {
               },
             ]}
           >
-            {done ? (
+            <>
+              <LinearGradient colors={theme.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
+                <View style={styles.heroTop}>
+                  <View style={styles.pill}>
+                    <Text style={styles.pillText} numberOfLines={1}>
+                      {headline.label}
+                    </Text>
+                  </View>
+                  <Pressable onPress={() => close("x")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close">
+                    <Ionicons name="close" size={ms(20)} color="#FFFFFF" />
+                  </Pressable>
+                </View>
+                <Text style={styles.heroKicker}>Your yearly Pro offer</Text>
+                <View style={styles.priceRow}>
+                  <Text style={styles.price}>{big}</Text>
+                  {yearly.introPrice ? <Text style={styles.strike}>{yearly.price}</Text> : null}
+                </View>
+                <Text style={styles.heroSub}>{sub}</Text>
+                {offer.badge || ends ? (
+                  <View style={styles.tags}>
+                    {offer.badge ? (
+                      <View style={styles.tag}>
+                        <Text style={styles.tagText}>{offer.badge}</Text>
+                      </View>
+                    ) : null}
+                    {ends ? (
+                      <View style={styles.tag}>
+                        <Ionicons name="time-outline" size={ms(11)} color="#FFFFFF" />
+                        <Text style={styles.tagText}> Offer {ends}</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                ) : null}
+              </LinearGradient>
               <View style={styles.body}>
-                <Text style={styles.doneTitle}>You&apos;re Pro! 🎉</Text>
-                <Text style={styles.doneSub}>Everything is unlocked. Start with Day 1 of a 28-day plan in Discover.</Text>
-                <Pressable onPress={() => onClose("done")} style={styles.ctaWrap} accessibilityRole="button">
+                {[
+                  ["flame", "28-Day Fat Loss & Body Sculpt plans"],
+                  ["chatbubbles", `Up to ${PRO_CHATS_PER_DAY} chats a day with Jack`],
+                  ["sparkles", "Every Pro session, no ads"],
+                ].map(([icon, text]) => (
+                  <View key={icon} style={styles.perk}>
+                    <Ionicons name={icon} size={ms(16)} color={theme.accent} />
+                    <Text style={styles.perkText}>{text}</Text>
+                  </View>
+                ))}
+                <Pressable onPress={buy} disabled={busy} style={styles.ctaWrap} accessibilityRole="button">
                   <LinearGradient colors={theme.cta} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.cta}>
-                    <Text style={[styles.ctaText, { color: theme.ctaText }]}>Let&apos;s go</Text>
+                    {busy ? (
+                      <ActivityIndicator color={theme.ctaText} />
+                    ) : (
+                      <Text style={[styles.ctaText, { color: theme.ctaText }]}>
+                        {trial ? `Start my ${trial}-day free trial` : `Get yearly Pro for ${yearly.introPrice || yearly.price}`}
+                      </Text>
+                    )}
                   </LinearGradient>
                 </Pressable>
-              </View>
-            ) : (
-              <>
-                <LinearGradient colors={theme.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
-                  <View style={styles.heroTop}>
-                    <View style={styles.pill}>
-                      <Text style={styles.pillText} numberOfLines={1}>
-                        {headline.label}
-                      </Text>
-                    </View>
-                    <Pressable onPress={() => close("x")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close">
-                      <Ionicons name="close" size={ms(20)} color="#FFFFFF" />
-                    </Pressable>
-                  </View>
-                  <Text style={styles.heroKicker}>Your yearly Pro offer</Text>
-                  <View style={styles.priceRow}>
-                    <Text style={styles.price}>{big}</Text>
-                    {yearly.introPrice ? <Text style={styles.strike}>{yearly.price}</Text> : null}
-                  </View>
-                  <Text style={styles.heroSub}>{sub}</Text>
-                  {offer.badge || ends ? (
-                    <View style={styles.tags}>
-                      {offer.badge ? (
-                        <View style={styles.tag}>
-                          <Text style={styles.tagText}>{offer.badge}</Text>
-                        </View>
-                      ) : null}
-                      {ends ? (
-                        <View style={styles.tag}>
-                          <Ionicons name="time-outline" size={ms(11)} color="#FFFFFF" />
-                          <Text style={styles.tagText}> Offer {ends}</Text>
-                        </View>
-                      ) : null}
-                    </View>
-                  ) : null}
-                </LinearGradient>
-                <View style={styles.body}>
-                  {[
-                    ["flame", "28-Day Fat Loss & Body Sculpt plans"],
-                    ["chatbubbles", `Up to ${PRO_CHATS_PER_DAY} chats a day with Jack`],
-                    ["sparkles", "Every Pro session, no ads"],
-                  ].map(([icon, text]) => (
-                    <View key={icon} style={styles.perk}>
-                      <Ionicons name={icon} size={ms(16)} color={theme.accent} />
-                      <Text style={styles.perkText}>{text}</Text>
-                    </View>
-                  ))}
-                  <Pressable onPress={buy} disabled={busy} style={styles.ctaWrap} accessibilityRole="button">
-                    <LinearGradient colors={theme.cta} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.cta}>
-                      {busy ? (
-                        <ActivityIndicator color={theme.ctaText} />
-                      ) : (
-                        <Text style={[styles.ctaText, { color: theme.ctaText }]}>
-                          {trial ? `Start my ${trial}-day free trial` : `Get yearly Pro for ${yearly.introPrice || yearly.price}`}
-                        </Text>
-                      )}
-                    </LinearGradient>
+                <Text style={styles.terms}>{terms}</Text>
+                <View style={styles.links}>
+                  <Pressable onPress={seePlans} hitSlop={8} accessibilityRole="button">
+                    <Text style={styles.link}>See all plans</Text>
                   </Pressable>
-                  <Text style={styles.terms}>{terms}</Text>
-                  <View style={styles.links}>
-                    <Pressable onPress={seePlans} hitSlop={8} accessibilityRole="button">
-                      <Text style={styles.link}>See all plans</Text>
-                    </Pressable>
-                    <Text style={styles.linkDot}>·</Text>
-                    <Pressable onPress={() => close("later")} hitSlop={8} accessibilityRole="button">
-                      <Text style={styles.link}>Maybe later</Text>
-                    </Pressable>
-                  </View>
+                  <Text style={styles.linkDot}>·</Text>
+                  <Pressable onPress={() => close("later")} hitSlop={8} accessibilityRole="button">
+                    <Text style={styles.link}>Maybe later</Text>
+                  </Pressable>
                 </View>
-              </>
-            )}
+              </View>
+            </>
           </Animated.View>
         ) : null}
       </View>
@@ -569,6 +556,4 @@ const styles = StyleSheet.create({
   links: { flexDirection: "row", justifyContent: "center", alignItems: "center", marginTop: ms(10) },
   link: { fontFamily: "OpenSans_700Bold", fontSize: ms(13), color: colors.textLight },
   linkDot: { marginHorizontal: ms(10), color: colors.textLight },
-  doneTitle: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(22), color: colors.text, textAlign: "center", marginTop: ms(6) },
-  doneSub: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(14), color: colors.textLight, textAlign: "center", marginTop: ms(6) },
 });

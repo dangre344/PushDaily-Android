@@ -62,9 +62,11 @@ const COMPARE = [
   { label: "All standard workouts", free: true, pro: true },
   { label: "Custom plans & reports", free: true, pro: true },
   { label: "Fat Loss & Sculpt plans", free: false, pro: true },
+  { label: "New moves every 28 days", free: false, pro: true },
   { label: "Pro sessions", free: "Video unlock", pro: true },
   { label: "Chat with Jack", free: `${FREE_CHATS_PER_DAY} / day`, pro: `${PRO_CHATS_PER_DAY} / day` },
   { label: "Diet & meal guidance", free: false, pro: true },
+  { label: "Habit reminders", free: "Water, walks", pro: "+ Snacks" },
   { label: "Ad-free", free: false, pro: true },
 ];
 
@@ -248,6 +250,8 @@ export default function PaywallScreen() {
       successHaptic();
       outcome.current = "purchased";
       trackEvent("Purchase Completed", { ...props, restored: !!res.restored });
+      // The welcome screen (components/pro/ProWelcome.js) opens on top.
+      close();
     } else if (res.pending) {
       outcome.current = "pending";
       trackEvent("Purchase Pending", props);
@@ -758,6 +762,14 @@ export default function PaywallScreen() {
                 </Text>
               </View>
             ) : null}
+            {plans?.some((p) => p.months === 12) ? (
+              <View style={styles.saveRow}>
+                <Ionicons name="refresh" size={ms(13)} color={colors.primary} />
+                <Text style={styles.saveText} numberOfLines={1} adjustsFontSizeToFit>
+                  Yearly: a <Text style={styles.cycleStrong}>new 28-day plan</Text> each cycle, about 13 a year
+                </Text>
+              </View>
+            ) : null}
           </>
         )}
         <Pressable
@@ -892,6 +904,7 @@ const styles = StyleSheet.create({
   barNotice: { marginBottom: 12 },
   saveRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, marginTop: 6, paddingHorizontal: 4 },
   saveText: { flexShrink: 1, fontFamily: "OpenSans_600SemiBold", fontSize: ms(11), color: colors.text, lineHeight: ms(15) },
+  cycleStrong: { fontFamily: "OpenSans_800ExtraBold", color: colors.primary },
   saveStrong: { fontFamily: "OpenSans_800ExtraBold", color: colors.success },
   planOn: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
   badge: {

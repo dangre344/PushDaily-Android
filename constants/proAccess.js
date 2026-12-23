@@ -46,9 +46,29 @@ export function recordVideo(key) {
   return { watched: n, unlocked: false };
 }
 
+const admitted = {}; // { [key]: until } the player may open after a used pass
+
 /** Uses up the pass when the workout actually starts. */
 export function consumePass(key) {
   delete passes[key];
+  admitted[key] = Date.now() + 10 * 60000;
+}
+
+/**
+ * Final check in the workout player, which a link can open directly: Pro, an
+ * unlock used just now, or a free plan. Pro program days need Pro (no video).
+ */
+export function canPlay(plan) {
+  if (!plan) return true;
+  if (plan.program) {
+    try {
+      return !require("./programs").dayNeedsPro(plan.program.key, plan.program.day);
+    } catch {
+      return false;
+    }
+  }
+  const key = proKeyOf(plan);
+  return !key || !PRO_LOCKED || isProActive() || hasPass(key) || (Number(admitted[key]) || 0) > Date.now();
 }
 
 // Built-in programs that are Pro too: every level is behind one rewarded

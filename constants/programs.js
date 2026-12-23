@@ -357,6 +357,7 @@ const PROGRAM_LIST = [
     // Every day needs Pro (see dayNeedsPro). The way to try it is Pro's own
     // free trial; without Pro the `journey` below is shown, not the workouts.
     pro: { freeDays: 0 },
+    cycles: {}, // a new 28 days after each finish (see "Cycles" below)
     journey: {
       title: "Your 28-day journey",
       subtitle: "Four weeks of home workouts and small daily habits",
@@ -372,7 +373,7 @@ const PROGRAM_LIST = [
         ["restaurant", "Snack ideas, veg options too"],
         ["notifications", "Workout & water reminders"],
         ["chatbubbles", "Meal guidance from Jack"],
-        ["home", "Made for home"],
+        ["refresh", "New moves every 28 days"],
       ],
       helps: [
         ["repeat", "Habits", "Moving, drinking water and eating at regular times can start to feel normal."],
@@ -408,6 +409,7 @@ const PROGRAM_LIST = [
     credit: { workoutId: 7, bodyPart: "HIIT" },
     phases: SCULPT_PHASES,
     pro: { freeDays: 0 }, // every day needs Pro, like Fat Loss
+    cycles: { noJump: true }, // a new 28 days after each finish, still no jumping
     journey: {
       title: "Your 28-day journey",
       subtitle: "Four weeks of toning, posture and self-care",
@@ -421,9 +423,9 @@ const PROGRAM_LIST = [
         ["body", "Chest, waist, hips & back"],
         ["happy", "Neck & posture days"],
         ["walk", "No jumping at all"],
-        ["checkbox", "Daily self-care habit"],
-        ["restaurant", "Snack ideas, veg options too"],
+        ["checkbox", "Daily habits & snack ideas"],
         ["notifications", "Workout & water reminders"],
+        ["refresh", "New moves every 28 days"],
       ],
       helps: [
         ["barbell", "Strength", "Regular training can help your chest, core, hips and arms feel firmer and stronger."],
@@ -499,6 +501,135 @@ const secondsOf = (list) =>
     return t + (sec > 0 ? sec : (Number(e.reps) || 10) * 3) + 30;
   }, 0);
 
+// ── Cycles: a new 28 days after each finish (Pro programs with `cycles`) ──
+// The same four weeks again would be boring and, for someone who got fitter,
+// too easy. After a finish the user says how it felt and the next cycle:
+//   • swaps moves for others that train the same muscles (even cycles use
+//     SWAP_SAME; odd ones go back to the original moves), so two cycles in a
+//     row never repeat the same workout;
+//   • sets the effort from `level` (0-4): each level adds 10% reps / time;
+//     from level 2, a "felt easy" cycle uses the harder SWAP_UP moves.
+// Every swap is an exercise already in the app (with its video); a name that
+// can't be found keeps the original move, so nothing can break.
+const MAX_LEVEL = 4;
+const SWAP_SAME = {
+  "Bodyweight Squats": ["Plie Squats", "Legs"],
+  "Plie Squats": ["Bodyweight Squats", "Legs"],
+  "Side Steps": ["Marching in Place", "HIIT"],
+  "Marching in Place": ["Side Steps", "HIIT"],
+  Punches: ["Shadow Boxing", "Upper Body"],
+  "Shadow Boxing": ["Punches", "Upper Body"],
+  "Punches Fast": ["Punch Combo", "Upper Body"],
+  "Glute Bridges": ["Frog Pumps", "Glutes"],
+  "Bird Dog": ["Dead Bug", "Posture Correction"],
+  "Dead Bug": ["Bird Dog", "Posture Correction"],
+  "Step Back Lunges": ["Lateral Lunges", "Legs"],
+  "Lateral Lunges": ["Step Back Lunges", "Legs"],
+  Superman: ["Alternating Superman", "Back"],
+  "Calf Raises": ["Standing Calf Raises", "Full Body"],
+  Crunches: ["Toe Touches", "Abs"],
+  "Reverse Crunches": ["Leg Lifts", "Abs"],
+  "Reverse Snow Angels": ["Prone Y-T Raises", "Shoulder"],
+  "Skater Steps": ["Lateral Step Overs", "Legs"],
+  "Squat to Calf Raise": ["Squat Pulses", "Legs"],
+  "Squat Pulses": ["Squat to Calf Raise", "Legs"],
+  "Hip Thrust": ["Marching Glute Bridge", "Glutes"],
+  "Marching Glute Bridge": ["Hip Thrust", "Glutes"],
+  "Donkey Kicks (Left)": ["Fire Hydrants (Left)", "Glutes"],
+  "Donkey Kicks (Right)": ["Fire Hydrants (Right)", "Glutes"],
+  "Fire Hydrants (Left)": ["Donkey Kicks (Left)", "Glutes"],
+  "Fire Hydrants (Right)": ["Donkey Kicks (Right)", "Glutes"],
+  "Wall Sit": ["Squat Hold", "Legs"],
+  "Jumping Jacks": ["Jump Rope (Simulated)", "Full Body"],
+  "High Knees": ["Butt Kicks", "HIIT"],
+  "Butt Kicks": ["High Knees", "HIIT"],
+  "Knee Push-Ups": ["Wide Knee Push Ups", "Chest"],
+  "Wall Push-Ups": ["Wall Tricep Push Ups", "Arms"],
+  "Plank Shoulder Taps": ["Plank to Knee Tap", "Abs"],
+  "Plank Shoulder Tap": ["Plank to Knee Tap", "Abs"],
+  "Mountain Climbers (Slow)": ["Plank to Knee Tap", "Abs"],
+  "Bicycle Crunches": ["Toe Touch Crunch", "HIIT"],
+  "Curtsy Lunges": ["Step Back Lunges", "Legs"],
+  "Side Arm Raises": ["Front Arm Raises", "Shoulder"],
+  "Front Arm Raises": ["Side Arm Raises", "Shoulder"],
+  "Wall Tricep Push Ups": ["Wall Push-Ups", "Upper Body"],
+  "Wall Angels": ["Reverse Snow Angels", "Back"],
+  "Shoulder Blade Squeeze": ["Back Arm Squeeze", "Shoulder"],
+  "Frog Pumps": ["Glute Bridges", "Legs"],
+  "Side Leg Raises (Left)": ["Fire Hydrants (Left)", "Glutes"],
+  "Side Leg Raises (Right)": ["Fire Hydrants (Right)", "Glutes"],
+  "Fast Feet": ["High Knees", "HIIT"],
+};
+const SWAP_UP = {
+  "Wall Push-Ups": ["Incline Push-Ups", "Upper Body"],
+  "Incline Push-Ups": ["Knee Push-Ups", "Upper Body"],
+  "Knee Push-Ups": ["Half Push Ups", "Chest"],
+  "Glute Bridges": ["Marching Glute Bridge", "Glutes"],
+  "Bodyweight Squats": ["Squat Pulses", "Legs"],
+  "Mountain Climbers (Slow)": ["Mountain Climbers", "HIIT"],
+  "Side Steps": ["Fast Feet", "HIIT"],
+  Crunches: ["Bicycle Crunches", "Abs"],
+  "Wall Sit": ["Squat Hold + Pulses", "Legs"],
+};
+const JUMPS = new Set(["Fast Feet", "Jump Rope (Simulated)", "Plank Jacks", "Skater Bounds", "Jumping Jacks"]);
+const FEEL_STEP = { easy: 2, right: 1, hard: 0 };
+
+/** { cycle, level } of a plan: cycle 1 / level 0 until a cycle is finished. */
+export function cycleOf(key) {
+  const st = read(key) || {};
+  return {
+    cycle: Math.max(1, Number(st.cycle) || 1),
+    level: Math.min(MAX_LEVEL, Math.max(0, Number(st.level) || 0)),
+    feel: st.feel || null,
+  };
+}
+
+const scaleAmount = (m, level) => {
+  if (!level) return m;
+  const f = 1 + 0.1 * level;
+  if (m.sec) return { ...m, sec: Math.round((m.sec * f) / 5) * 5 };
+  if (m.reps) return { ...m, reps: Math.max(m.reps, Math.round(m.reps * f)) };
+  return m;
+};
+
+/**
+ * The move as this cycle trains it (name, source and amount). `avoid`: names
+ * already in that day's workout, never swapped in (no 3 sets of one move).
+ */
+export function cycleMove(prog, m, { cycle, level, feel }, avoid = null) {
+  if (!prog?.cycles || cycle < 2) return m;
+  let out = m;
+  const ok = (p) => p && !(prog.cycles.noJump && JUMPS.has(p[0])) && !avoid?.has(p[0]);
+  const up = level >= 2 && feel === "easy" ? SWAP_UP[m.name] : null;
+  const same = cycle % 2 === 0 ? SWAP_SAME[m.name] : null;
+  const pick = ok(up) ? up : ok(same) ? same : null;
+  if (pick) out = { ...m, name: pick[0], from: pick[1] };
+  return scaleAmount(out, level);
+}
+
+/**
+ * Finish → next cycle. `feel`: "easy" | "right" | "hard". Progress starts at
+ * Day 1 again; habits, reminders and workout times are kept.
+ */
+export function startNextCycle(key, feel) {
+  const st = read(key) || {};
+  const { cycle, level } = cycleOf(key);
+  const step = FEEL_STEP[feel] ?? 1;
+  const next = { cycle: cycle + 1, level: Math.min(MAX_LEVEL, level + step), feel: FEEL_STEP[feel] != null ? feel : "right" };
+  write(key, {
+    startedAt: Date.now(),
+    done: {},
+    hasBar: !!st.hasBar,
+    habits: st.habits,
+    remindersOff: st.remindersOff,
+    times: st.times,
+    ...next,
+    cycleStartedAt: Date.now(),
+  });
+  syncReminders();
+  return next;
+}
+
 const planCache = new Map();
 
 /** The day's workout in the shape of a built-in plan (null for rest days). */
@@ -508,22 +639,30 @@ export function getDayPlan(key, day) {
   const d = prog?.days[day - 1];
   if (!d || d.type === "rest") return null;
   const id = ID_BASE + index * 1000 + d.day;
-  if (planCache.has(id)) return planCache.get(id);
-  const workoutList = d.moves.map((m) => resolveMove(prog, m)).filter(Boolean);
+  const cyc = prog.cycles ? cycleOf(key) : { cycle: 1, level: 0, feel: null };
+  const cacheKey = `${id}:${cyc.cycle}:${cyc.level}:${cyc.feel}`;
+  if (planCache.has(cacheKey)) return planCache.get(cacheKey);
+  const inDay = new Set(d.moves.map((m) => m.name));
+  const workoutList = d.moves
+    .map((m) => {
+      const moved = cycleMove(prog, m, cyc, inDay);
+      return (moved !== m && resolveMove(prog, moved)) || resolveMove(prog, scaleAmount(m, cyc.level));
+    })
+    .filter(Boolean);
   const plan = {
     bodyPart: `${prog.title} · Day ${d.day}`,
     // Real level so points and the Congrats screen work as usual; the player
     // finds this plan through the "Program" route level.
     level: "Beginner",
     workoutId: id,
-    program: { key: prog.key, day: d.day },
+    program: { key: prog.key, day: d.day, cycle: cyc.cycle },
     calories: workoutList.reduce((t, e) => t + (Number(e.calories) || 0), 0),
     img: prog.poster,
     headerImg: prog.poster,
     minutes: Math.max(1, Math.round(secondsOf(workoutList) / 60)),
     workoutList,
   };
-  planCache.set(id, plan);
+  planCache.set(cacheKey, plan);
   return plan;
 }
 
@@ -601,6 +740,7 @@ export function programState(key, today = localDayKey()) {
   const lastWorkout = workoutDays[workoutDays.length - 1].day;
   const base = {
     prog,
+    cycle: Math.max(1, Number(st.cycle) || 1),
     started: !!st.startedAt,
     hasBar: !!st.hasBar,
     done,
@@ -736,7 +876,7 @@ export function repeatToday(key) {
 /** Back to Day 1 (stays on the Workouts tab). Habits and the reminder choice are kept. */
 export const restartProgram = (key) => {
   const st = read(key) || {};
-  write(key, { startedAt: Date.now(), done: {}, hasBar: !!st.hasBar, habits: st.habits, remindersOff: st.remindersOff, times: st.times });
+  write(key, { startedAt: Date.now(), done: {}, hasBar: !!st.hasBar, habits: st.habits, remindersOff: st.remindersOff, times: st.times, cycle: st.cycle, level: st.level, feel: st.feel });
   syncReminders();
 };
 

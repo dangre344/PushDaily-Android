@@ -341,6 +341,10 @@ export const openFromNotification = (data = {}) => {
         router.push({ pathname: "/discover/program", params: { key: String(data?.key || "fatloss") } }),
       );
       return true;
+    case "coach":
+      // A water / walk / snack nudge → the Workouts tab.
+      openTab("Workouts");
+      return true;
     case "pro_trial":
       // Trial ending → Profile, where the Pro row links to the subscription.
       openTab("Profile");

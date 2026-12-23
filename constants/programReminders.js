@@ -173,6 +173,10 @@ export function syncProgramReminders() {
     .catch((e) => Logger.log("[ProgramReminders] sync failed:", String(e)))
     .finally(() => {
       running = null;
+      // Coach reminders pause while a plan sends its own: rebuild them too.
+      try {
+        require("./coachReminders").syncCoachReminders();
+      } catch {}
     });
   return running;
 }

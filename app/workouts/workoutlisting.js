@@ -24,6 +24,7 @@ import IconWithText from "../../components/ui/IconWithText";
 import { colors, isDark } from "../../constants/colors";
 import { workoutListGlobal } from "../../constants/Constants.js";
 import { findPlan } from "../../constants/customWorkouts";
+import { fromWidget } from "../../constants/launchSource";
 import { trackEvent } from "../../constants/mixpanel";
 import { hasAccess, unlockTarget, spendPassFor } from "../../constants/proAccess";
 import ProUnlockSheet from "../../components/pro/ProUnlockSheet";
@@ -208,6 +209,7 @@ export default function WorkoutListingScreen({ route }) {
       level: workouts?.level || "",
       workout_type: workoutType(workouts),
       exercises: workouts?.workoutList?.length || 0,
+      from_widget: fromWidget(),
     });
     Logger.log(
       "Navigating to WorkoutDetail with selectedBodyPart:",

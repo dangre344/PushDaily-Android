@@ -38,6 +38,8 @@ import {
   setChatContext,
 } from "../../constants/chatContext";
 import { markProgramDay } from "../../constants/programs";
+import { canPlay } from "../../constants/proAccess";
+import { fromWidget } from "../../constants/launchSource";
 import CongratsScreen from "./Componenets/CongratsScreen";
 import CurrentWorkout, { applyAlwaysMute } from "./Componenets/CurrentWorkout";
 import NextWorkoutInfo from "./Componenets/NextWorkoutInfo";
@@ -72,6 +74,15 @@ export default function WorkoutDetail() {
   );
 
   const workouts = workoutsListForBodyPart;
+  // Decided once on entry: a link or notification can open a Pro workout
+  // directly, without the Start button's checks. Once in, a workout is never
+  // stopped half-way.
+  const [allowed] = useState(() => canPlay(workoutsListForBodyPart));
+  // Opened within 30 min of a home-screen widget tap (constants/launchSource.js).
+  const [widgetRun] = useState(fromWidget);
+  useEffect(() => {
+    if (!allowed) trackEvent("Pro Workout Blocked", { plan: workoutsListForBodyPart?.bodyPart || "" });
+  }, [allowed, workoutsListForBodyPart]);
   const totalCount = workouts?.workoutList?.length || 0;
 
   // ─── BUG FIX 6: Diagnostic log so we can debug silent failures in prod ───
@@ -238,6 +249,7 @@ export default function WorkoutDetail() {
           day: workouts.program.day,
           completed: completedList.length,
           total: totalCount,
+          from_widget: widgetRun,
         });
       }
     }
@@ -431,6 +443,34 @@ export default function WorkoutDetail() {
     );
   }
 
+  if (!allowed) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => (router.canGoBack() ? router.back() : router.replace("/home"))} activeOpacity={0.8} style={styles.backButton}>
+            <Ionicons name="arrow-back" size={scaling().moderateScale(24)} color={colors.primary} />
+          </TouchableOpacity>
+        </View>
+        <View style={styles.savingContainer}>
+          <Ionicons name="diamond" size={scaling().moderateScale(36)} color={colors.primary} />
+          <Text style={[styles.savingText, { marginTop: scaling().moderateScale(12) }]}>
+            This workout is part of Push Daily Pro.
+          </Text>
+          <TouchableOpacity
+            onPress={() => {
+              tapHaptic();
+              router.replace({ pathname: "/pro/paywall", params: { source: "workout_link" } });
+            }}
+            activeOpacity={0.85}
+            style={{ marginTop: scaling().moderateScale(16), backgroundColor: colors.primary, borderRadius: 999, paddingHorizontal: scaling().moderateScale(22), paddingVertical: scaling().moderateScale(11) }}
+          >
+            <Text style={{ color: "#FFFFFF", fontFamily: "OpenSans_700Bold", fontSize: scaling().moderateScale(14) }}>See Pro plans</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.container}>
       <Animated.View style={styles.header}>
@@ -516,6 +556,7 @@ export default function WorkoutDetail() {
               workoutCompletedWorkouts={workoutCompletedWorkouts}
               userId={user?._id}
               startTime={startTimeRef.current}
+              fromWidget={widgetRun}
               onLeague={setLeague}
             />
           ) : (
@@ -652,6 +693,7 @@ export default function WorkoutDetail() {
                     completed: completedCount,
                     total: totalCount,
                     atExercise: Math.min(index + 1, totalCount),
+                    from_widget: widgetRun,
                   });
                   setQuitModalVisible(false);
                   router.back();

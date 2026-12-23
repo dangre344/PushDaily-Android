@@ -119,6 +119,7 @@ const setStatus = (next) => {
   const change = proChange(status, next);
   status = next;
   if (change) reportProChange(change, next);
+  if (pendingPurchase && (change === "activated" || change === "trial_started")) setTimeout(() => announceWelcome(), 0);
   syncTrialReminder(next);
   // Pro programs schedule reminders only for days the user can open.
   if (changed) {
@@ -131,6 +132,7 @@ const setStatus = (next) => {
   try {
     storage()?.setItemSync(CACHE_KEY, JSON.stringify(next));
   } catch {}
+  watchExpiry(next);
   listeners.forEach((fn) => {
     try {
       fn(next);
@@ -138,8 +140,29 @@ const setStatus = (next) => {
   });
 };
 
-export const isProActive = () => !!status.active;
+// Pro ends at its expiry even while the app stays open (ads come back then);
+// RevenueCat moves the date forward when the plan renews.
+const stillValid = (s) => !!s?.active && !(s.expires && s.expires <= Date.now());
+export const isProActive = () => stillValid(status);
 export const getProStatus = () => status;
+// ── Welcome screen after a purchase (components/pro/ProWelcome.js) ─────────
+// Only for a purchase made in this app: right away, or later for a payment
+// that was pending (UPI) and then went through. Not for a restore at start-up.
+const welcomeListeners = new Set();
+let pendingPurchase = false;
+export const onProWelcome = (fn) => {
+  welcomeListeners.add(fn);
+  return () => welcomeListeners.delete(fn);
+};
+const announceWelcome = (extra = {}) => {
+  pendingPurchase = false;
+  welcomeListeners.forEach((fn) => {
+    try {
+      fn({ ...status, ...extra });
+    } catch {}
+  });
+};
+
 export const onProChange = (fn) => {
   listeners.add(fn);
   return () => listeners.delete(fn);
@@ -308,12 +331,39 @@ export async function refreshPro() {
   if (!configured) return status;
   try {
     const info = await Purchases.getCustomerInfo();
+    lastRefresh = Date.now();
     setStatus(fromCustomerInfo(info));
   } catch (e) {
     Logger.log("[Pro] refresh failed (keeping cache):", String(e));
+    // Offline past the expiry: Pro ends on this phone until a check succeeds.
+    if (status.active && !stillValid(status)) setStatus({ ...status, active: false });
   }
   return status;
 }
+
+// ── When Pro is checked ─────────────────────────────────────────────────────
+// Not on every screen: the status is cached on the phone and read
+// synchronously. RevenueCat is asked once per app start, again when the app
+// comes back to the foreground after REFRESH_EVERY_MS, and at the moment the
+// plan expires (a renewal moves the date; otherwise Pro ends and ads return).
+const REFRESH_EVERY_MS = 6 * 3600000;
+let lastRefresh = 0;
+let expiryTimer = null;
+function watchExpiry(s) {
+  if (expiryTimer) clearTimeout(expiryTimer);
+  expiryTimer = null;
+  if (!s?.active || !s.expires) return;
+  // setTimeout holds at most ~24.8 days; a longer wait re-arms on the next start.
+  const wait = s.expires - Date.now() + 5000;
+  const check = () => (configured ? refreshPro() : stillValid(status) || setStatus({ ...status, active: false }));
+  if (wait > 0 && wait < 2 ** 31 - 1) expiryTimer = setTimeout(check, wait);
+}
+watchExpiry(status);
+try {
+  require("react-native").AppState?.addEventListener?.("change", (s) => {
+    if (s === "active" && configured && Date.now() - lastRefresh > REFRESH_EVERY_MS) refreshPro();
+  });
+} catch {}
 
 // ── Plans ──────────────────────────────────────────────────────────────────
 
@@ -613,12 +663,18 @@ async function doPurchase(plan) {
       ? await Purchases.purchaseSubscriptionOption(plan.option)
       : await Purchases.purchasePackage(plan.pkg);
     setStatus(fromCustomerInfo(customerInfo));
-    return status.active ? { ok: true } : { pending: true };
+    if (!status.active) {
+      pendingPurchase = true;
+      return { pending: true };
+    }
+    announceWelcome();
+    return { ok: true };
   } catch (e) {
     const code = String(e?.code ?? "");
     if (e?.userCancelled || code === ERR_CANCELLED) return { cancelled: true };
     // Payment pending (e.g. UPI awaiting approval): Pro arrives via the listener.
     if (code === ERR_PENDING || code === "PAYMENT_PENDING_ERROR" || /pending/i.test(String(e?.message))) {
+      pendingPurchase = true;
       return { pending: true };
     }
     // This Google account already pays (e.g. bought before a reinstall):
@@ -627,7 +683,10 @@ async function doPurchase(plan) {
       try {
         const info = await Purchases.restorePurchases();
         setStatus(fromCustomerInfo(info));
-        if (status.active) return { ok: true, restored: true };
+        if (status.active) {
+          announceWelcome({ restored: true });
+          return { ok: true, restored: true };
+        }
       } catch {}
     }
     Logger.log("[Pro] purchase failed:", code, String(e?.message || e), String(e?.underlyingErrorMessage || ""));
