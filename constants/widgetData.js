@@ -38,6 +38,52 @@ const EXPRESSIONS = {
  * Lines are kept SHORT — the widget gives them two lines at 13sp.
  */
 const BUCKETS = [
+  // ── Pro: today's plan (see pickBucket). Two short lines: what, then the
+  // food or workout. {food} and {workout} come from the bridge file, already
+  // cut to ~20 characters by the app (constants/widgetPromo.js#syncWidgetPlan).
+  {
+    id: "pro_breakfast",
+    expression: "water",
+    lines: ["Breakfast time 🍳\n{food}", "Morning fuel 🍳\n{food}", "Today's breakfast 🍳\n{food}"],
+  },
+  {
+    id: "pro_lunch",
+    expression: "hi",
+    lines: ["Lunch time 🍛\n{food}", "Today's lunch 🍛\n{food}", "Lunch is planned 🍛\n{food}"],
+  },
+  {
+    id: "pro_snack",
+    expression: "think",
+    lines: ["Snack time 🍎\n{food}", "Hungry? Try this 🍎\n{food}", "Evening snack 🍎\n{food}"],
+  },
+  {
+    id: "pro_dinner",
+    expression: "wink",
+    lines: ["Dinner time 🍽️\n{food}", "Tonight's dinner 🌙\n{food}", "Dinner is planned 🍽️\n{food}"],
+  },
+  {
+    id: "pro_plan",
+    expression: "hi",
+    lines: [
+      "Plan for today ☀️\nWorkout + 4 meals",
+      "Plan's ready ☀️\n{workout}",
+      "Meals & workout ☀️\nAll planned for you",
+    ],
+  },
+  {
+    // Pro, no workout yet, afternoon onwards: the guilt trip. About the
+    // skipped workout, never about the person or their body.
+    id: "pro_skip",
+    expression: "sad",
+    lines: [
+      "Plan's ready. You? 😏\n{workout}",
+      "I trained alone 🥲\nYour turn?",
+      "Pro plan. Zero reps? 🙃",
+      "Meals planned 🍽️\nSquats skipped? 😬",
+      "{workout}\nis still waiting 👀",
+      "Plan's getting cold 🥶\nJust 10 minutes?",
+    ],
+  },
   {
     id: "done_today",
     expression: "cheer",
@@ -199,12 +245,45 @@ const BUCKETS = [
  *                                  "trained today" and "ever trained" are
  *                                  derived from this, not passed separately.
  */
-function pickBucket({ hour, streak = 0, daysSinceLast = -1 }) {
+/**
+ * Pro meal windows → which meal to show. Mirrored in Kotlin. Gaps between
+ * windows are on purpose: the widget goes back to the workout messages.
+ */
+function mealSlot(hour, minute = 0) {
+  const t = hour * 60 + minute;
+  if (t >= 7 * 60 && t < 10 * 60 + 30) return "breakfast";
+  if (t >= 12 * 60 && t < 14 * 60 + 30) return "lunch";
+  if (t >= 16 * 60 && t < 17 * 60 + 30) return "snack";
+  if (t >= 19 * 60 + 30 && t < 21 * 60 + 30) return "dinner";
+  return null;
+}
+
+/**
+ * Pro plan buckets, or null to fall through to the normal ones. `plan` is
+ * only passed when the user is Pro (not past expiry) and it's today's plan.
+ */
+function pickPlanBucket({ hour, minute = 0, streak = 0, trainedToday, plan }) {
+  if (!plan) return null;
+  const slot = mealSlot(hour, minute);
+  const eaten = plan.eaten || [];
+  // The meal of the moment, unless it's already ticked.
+  if (slot && plan.meals?.[slot] && !eaten.includes(slot)) return byId(`pro_${slot}`);
+  if (trainedToday) return null; // "done_today"
+  if (streak > 0 && hour >= 19) return null; // "streak_danger" says it better
+  if (hour < 12) return byId("pro_plan");
+  if (hour >= 15) return byId("pro_skip");
+  return null;
+}
+
+function pickBucket({ hour, minute = 0, streak = 0, daysSinceLast = -1, plan = null }) {
   // Derived, never passed in. These used to be separate arguments and it was a
   // bug factory: a caller could say daysSinceLast:0 yet trainedToday:false and
   // get nonsense. One input, one meaning.
   const everTrained = daysSinceLast >= 0;
   const trainedToday = daysSinceLast === 0;
+
+  const pro = pickPlanBucket({ hour, minute, streak, trainedToday, plan });
+  if (pro) return pro;
 
   if (trainedToday) return byId("done_today");
 
@@ -248,14 +327,17 @@ function byId(id) {
  *   {days}   pluralised — "1 day" / "7 days", so no line reads "1 days"
  *   {next}   streak + 1, for "Day 2 starts now"
  */
-function format(line, { name, streak = 0 }) {
+function format(line, { name, streak = 0, plan = null, bucket = "" }) {
+  const slot = bucket.startsWith("pro_") ? bucket.slice(4) : "";
   const who = (name || "").trim().split(/\s+/)[0] || "champ";
   return tightenEmoji(
     line
       .replace(/\{name\}/g, who)
       .replace(/\{streak\}/g, String(streak))
       .replace(/\{days\}/g, streak === 1 ? "1 day" : `${streak} days`)
-      .replace(/\{next\}/g, String(streak + 1)),
+      .replace(/\{next\}/g, String(streak + 1))
+      .replace(/\{food\}/g, plan?.meals?.[slot] || "")
+      .replace(/\{workout\}/g, plan?.workout || "Today's workout"),
   );
 }
 
@@ -289,7 +371,7 @@ function resolveWidget(state = {}) {
     bucket: bucket.id,
     expression: bucket.expression,
     drawable: EXPRESSIONS[bucket.expression],
-    text: format(line, state),
+    text: format(line, { ...state, bucket: bucket.id }),
   };
 }
 
@@ -311,6 +393,12 @@ const WIDGET_THEMES = {
   comeback: ["#FFDCE6", "#FFA9C0"], // soft pink: welcome back
   long_gone: ["#FFDCE6", "#FF9FB8"],
   welcome: ["#FFE88A", "#FFD23F"],
+  pro_breakfast: ["#FFF1B8", "#FFC98A"], // sunrise
+  pro_lunch: ["#D9F7E3", "#9BE3B5"], // fresh green
+  pro_snack: ["#FFE7A3", "#FFCF5C"], // warm
+  pro_dinner: ["#E6DBFF", "#BDA5FF"], // dusk
+  pro_plan: ["#FFE0CC", "#FFB088"], // Pro orange, light
+  pro_skip: ["#FFDCE6", "#FF9FB8"], // same pink as the guilt trip
 };
 
 module.exports = {
@@ -318,6 +406,7 @@ module.exports = {
   EXPRESSIONS,
   BUCKETS,
   pickBucket,
+  mealSlot,
   resolveWidget,
   format,
   tightenEmoji,

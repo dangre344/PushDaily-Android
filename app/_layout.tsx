@@ -147,12 +147,22 @@ export default function RootLayout() {
     const openTab = (url: string | null) => {
       if (!url) return;
       try {
-        const tab = ExpoLinking.parse(url).queryParams?.tab;
+        const parsed = ExpoLinking.parse(url);
+        const q = parsed.queryParams || {};
+        // b = which widget message was tapped (plugins/withWidget.js).
+        const message = typeof q.b === "string" ? q.b : null;
+        // Pro widget lines open pushdaily://plan/today; expo-router shows it.
+        if (q.source === "widget" && /^pushdaily:\/\/plan\/today/.test(url)) {
+          markWidgetOpen();
+          trackEvent("Deep Link Opened", { target: "today_plan", source: "widget", widget_message: message });
+          return;
+        }
+        const tab = q.tab;
         if (typeof tab !== "string" || !tab) return;
 
         Logger.log("[DeepLink] switching to tab:", tab);
         markWidgetOpen(); // workouts in the next 30 min get from_widget: true
-        trackEvent("Deep Link Opened", { tab, source: "widget" });
+        trackEvent("Deep Link Opened", { tab, source: "widget", widget_message: message });
         setTimeout(() => switchToTab(tab), 450);
       } catch (e) {
         Logger.log("[DeepLink] could not parse url:", String(e));

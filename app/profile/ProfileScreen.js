@@ -181,6 +181,12 @@ const MENU_SECTIONS = [
   {
     title: "Progress & health",
     items: [
+      {
+        label: "Today's plan",
+        subtitle: "Workout & diet plan · Pro",
+        icon: "restaurant-outline",
+        key: "todayplan",
+      },
       { label: "Milestones", icon: "trophy-outline", key: "milestones" },
       {
         label: "Water & Period",
@@ -432,6 +438,9 @@ const MenuRow = ({
                 from: "edit",
               },
             });
+          } else if (item.key === "todayplan") {
+            // Free users see what it includes and the way to Pro.
+            router.push({ pathname: "/plan/today", params: { source: "profile" } });
           } else if (item.key === "scanfood") {
             router.push("/scan/food");
           } else if (item.key === "support") {

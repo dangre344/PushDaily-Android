@@ -71,6 +71,12 @@ let chipsNudged = false;
 const PLAN_INTENT =
   /(plan|suggest|recommend|what)[^?]*\b(workout|train|training|exercise|session)\b|\bweekly plan\b|\bthis week\b|\bwhat should i (train|do)\b|\btoday'?s (workout|plan|session)\b/i;
 
+// Free users asking what Pro is / includes / costs, or about the 28-day plans:
+// Jack doesn't describe it in text — he shows the Pro card, which opens the
+// real Pro screen (always current prices, plans and terms).
+export const PRO_INTENT =
+  /\b(pro|premium|subscription|subscribe|membership)\b[^?.!]*\b(plans?|features?|includes?|get|cost|price|worth|offers?|benefits?|has|have|give)\b|\b(what|which|how much|tell me)\b[^?.!]*\b(pro|premium|subscription)\b|\b28[- ]?days?\b|\b(fat[- ]?loss|body sculpt|sculpt) (plans?|programs?|journey)\b|\bupgrade\b/i;
+
 // ─── In-app workout recommendations ──────────────────────────────────────────
 // constants/chatRecommendations.js picks up to 3 real workouts (built-in plans,
 // Recover from Injury and Discover sessions) for what the user asked.
@@ -436,6 +442,32 @@ export default function TrainerChat() {
   const sendMessage = async (raw) => {
     const text = String(raw ?? input).trim();
     if (!text || busy) return;
+
+    // "What's in Pro?", "28-day plan?" (free users) → the Pro card.
+    if (!isProActive() && PRO_INTENT.test(text)) {
+      setInput("");
+      setMessages((prev) => [{ id: newId("u"), role: "user", text, time: timeNow() }, ...prev]);
+      trackEvent("Trainer Message Sent", { message: text.slice(0, 500), length: text.length, isQuickQuestion: typeof raw === "string" });
+      trackEvent("Chat Pro Gate", { reason: "pro_info", question: text.slice(0, 200) });
+      setThinking(true);
+      setTimeout(() => {
+        setThinking(false);
+        setMessages((prev) => [
+          {
+            id: newId("pro"),
+            role: "trainer",
+            kind: "pro",
+            reason: "pro_info",
+            cta: "See what's in Pro",
+            title: "Push Daily Pro",
+            text: "28-day Fat Loss & Body Sculpt plans that change every cycle, a daily workout + meal plan, and more. Easier to show you than tell 👇",
+            time: timeNow(),
+          },
+          ...prev,
+        ]);
+      }, 450);
+      return;
+    }
 
     // A specific need + a request for a workout ("back pain exercises", "5 min
     // workout") → Jack answers here with matching workouts, no AI needed.
@@ -887,7 +919,7 @@ export default function TrainerChat() {
                     }}
                   >
                     <Ionicons name="diamond" size={ms(15)} color="#FFFFFF" />
-                    <Text style={styles.recBtnText}>{PRO_SALES_OPEN ? "Unlock with Pro" : "Pre-register for Pro"}</Text>
+                    <Text style={styles.recBtnText}>{PRO_SALES_OPEN ? item.cta || "Unlock with Pro" : "Pre-register for Pro"}</Text>
                   </TouchableOpacity>
                 </View>
               </View>

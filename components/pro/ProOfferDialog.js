@@ -30,6 +30,7 @@ import {
   onProChange,
   planProps,
   purchasePlan,
+  offerUrgency,
   purchasesAvailable,
 } from "../../constants/pro";
 import {
@@ -219,13 +220,14 @@ export default function ProOfferDialog({ blocked = false }) {
   // A Play offer price (coupon / sale) is shown with the normal price struck
   // through; otherwise the anchor is the real monthly price × 12, if higher.
   const intro = yearly.introPrice || null;
-  const anchor = intro
-    ? yearly.price
-    : monthly && yearly.months === 12 && monthly.priceNumber * 12 > yearly.priceNumber
-      ? fmtMoney(monthly.priceNumber * 12, yearly.currency)
-      : null;
+  // Biggest REAL comparison: 12 × monthly (labelled), else the normal price
+  // an offer replaces. Never an invented list price.
+  const anchor = yearly.anchorNumber ? fmtMoney(yearly.anchorNumber, yearly.currency) : intro ? yearly.price : null;
+  const anchorNote = yearly.anchorNumber && yearly.monthlyPrice ? `12 × ${yearly.monthlyPrice} monthly` : null;
   const left = endsAt ? endsAt - now : 0;
-  const timerOn = endsAt && left > 0;
+  // Real end date; the countdown only shows in the last 3 days.
+  const urg = offerUrgency(endsAt, now);
+  const timerOn = urg.timer;
   const sessions = getProSessions().filter((s) => !s.hidden).length;
   const unit = yearly.months >= 12 ? "year" : yearly.months === 1 ? "month" : `${yearly.months} months`;
 
@@ -369,12 +371,15 @@ export default function ProOfferDialog({ blocked = false }) {
                     {intro || yearly.price}
                     <Text style={styles.priceUnit}>{intro ? ` first ${unit}` : ` / ${unit}`}</Text>
                   </Text>
-                  {offer.badge || yearly.savePct >= 10 ? (
+                  {yearly.anchorPct >= 10 || offer.badge ? (
                     <View style={styles.save}>
-                      <Text style={styles.saveText}>{offer.badge ? String(offer.badge).toUpperCase() : `SAVE ${yearly.savePct}%`}</Text>
+                      <Text style={styles.saveText}>
+                        {yearly.anchorPct >= 10 ? `SAVE ${yearly.anchorPct}%` : String(offer.badge).toUpperCase()}
+                      </Text>
                     </View>
                   ) : null}
                 </View>
+                {anchorNote ? <Text style={styles.anchorNote}>Crossed-out price: {anchorNote}</Text> : null}
                 {intro ? null : perText ? <Text style={styles.perMonth}>Just {perText} a month</Text> : null}
                 {offer.coupon ? (
                   <View style={styles.couponChip}>
@@ -384,9 +389,17 @@ export default function ProOfferDialog({ blocked = false }) {
                     </Text>
                   </View>
                 ) : null}
+                {urg.level === "soft" ? (
+                  <View style={styles.softChip}>
+                    <Ionicons name="flash" size={ms(12)} color="#FDE68A" />
+                    <Text style={styles.softChipText}>{urg.label}</Text>
+                  </View>
+                ) : null}
                 {timerOn ? (
-                  <View style={styles.countWrap} accessibilityLabel={`Offer ends ${fmtDate(endsAt)}`}>
-                    <Text style={styles.countLabel}>Offer ends {fmtDate(endsAt)}</Text>
+                  <View style={styles.countWrap} accessibilityLabel={`${urg.label}. Offer ends ${fmtDate(endsAt)}`}>
+                    <Text style={styles.countLabel}>
+                      {urg.level === "last" ? "⏰ Last day · offer ends in" : `⏰ ${urg.label} · ends ${fmtDate(endsAt)}`}
+                    </Text>
                     <View style={styles.countRow}>
                       {parts(left).map(([n, label]) => (
                         <View key={label} style={styles.countTile}>
@@ -527,6 +540,7 @@ const styles = StyleSheet.create({
     marginTop: ms(14),
   },
   priceRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: ms(8), marginTop: ms(8) },
+  anchorNote: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(10.5), color: "rgba(255,255,255,0.75)", textAlign: "center", marginTop: ms(2) },
   anchor: {
     fontFamily: "OpenSans_600SemiBold",
     fontSize: ms(14),
@@ -588,6 +602,18 @@ const styles = StyleSheet.create({
   couponChipText: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(12), color: "#FFFFFF" },
   couponCode: { fontFamily: "OpenSans_800ExtraBold", color: "#FDE68A", letterSpacing: 0.8 },
   countWrap: { marginTop: ms(12) },
+  softChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "center",
+    gap: 5,
+    marginTop: ms(10),
+    paddingHorizontal: ms(10),
+    paddingVertical: ms(4),
+    borderRadius: 999,
+    backgroundColor: "rgba(0,0,0,0.18)",
+  },
+  softChipText: { fontFamily: "OpenSans_700Bold", fontSize: ms(11.5), color: "#FDE68A" },
   countLabel: { fontFamily: "OpenSans_700Bold", fontSize: ms(11.5), color: "rgba(255,255,255,0.9)", marginBottom: ms(6) },
   countRow: { flexDirection: "row", gap: ms(6) },
   countTile: {

@@ -18,7 +18,8 @@ import {
   setWorkoutSetting,
   VOICE_OPTIONS,
 } from "../../constants/workoutSettings";
-import { coachRemindersOn, setCoachRemindersOn } from "../../constants/coachReminders";
+import { coachRemindersOn, morningPlanOn, setCoachRemindersOn, setMorningPlanOn } from "../../constants/coachReminders";
+import { isProActive } from "../../constants/pro";
 import ThemeToggleButton from "./ThemeToggleButton";
 
 const ms = (n) => scaling().moderateScale(n);
@@ -62,6 +63,27 @@ const Chips = ({ options, value, onPick, suffix }) => (
     })}
   </View>
 );
+
+/** Pro: "Your plan for today is ready" at 7:30 (constants/coachReminders.js). */
+function MorningPlanRow() {
+  const [on, setOn] = useState(morningPlanOn);
+  return (
+    <View style={styles.switchRow}>
+      <RowHead icon="sunny-outline" color="#F59E0B" title="Morning plan" sub="7:30 note that today's workout and meals are ready" />
+      <Switch
+        value={on}
+        onValueChange={(v) => {
+          selectionHaptic?.();
+          setOn(v);
+          setMorningPlanOn(v);
+          trackEvent("Morning Plan Toggled", { on: v });
+        }}
+        trackColor={{ true: colors.primary, false: colors.track }}
+        thumbColor="#FFFFFF"
+      />
+    </View>
+  );
+}
 
 /** Water / walk / snack nudges between workouts (constants/coachReminders.js). */
 function CoachRemindersRow() {
@@ -196,6 +218,12 @@ export default function WorkoutSettingsScreen() {
 
         <Section title="Daily habits">
           <CoachRemindersRow />
+          {isProActive() ? (
+            <>
+              <View style={styles.divider} />
+              <MorningPlanRow />
+            </>
+          ) : null}
         </Section>
 
         <Section title="Sound & coaching">

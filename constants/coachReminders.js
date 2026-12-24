@@ -71,6 +71,15 @@ const EVENING_WALK = [
   },
 ];
 
+// Pro: the morning note that today's plan (workout + meals) is ready.
+export const PLAN_TYPE = "daily_plan";
+const PLAN_OFF_KEY = "morning_plan_off";
+const MORNING_PLAN = [
+  { title: "☀️ Your plan for today is ready", body: "Today's workout and meals are set. Just follow it, one meal at a time." },
+  { title: "☀️ Good morning! Today's plan is ready", body: "Your workout and meal ideas for today are waiting. Small steps, every day." },
+  { title: "☀️ Plan for today: ready", body: "Workout, meals and water target, all made for you. Tap to see it." },
+];
+
 const at = (base, h, m) => {
   const d = new Date(base);
   d.setHours(h, m, 0, 0);
@@ -88,10 +97,19 @@ const pickFrom = (list, n) => list[((n % list.length) + list.length) % list.leng
  * @param {boolean} o.programOn  a Pro plan is sending its own reminders
  * @param {{hour:number,minute:number}|null} o.workoutAt
  * @param {(n:number)=>string|null} [o.snackFor]
+ * @param {boolean} o.morningPlan  Pro: "Your plan for today is ready" at 7:30
+ *   (type PLAN_TYPE); the other nudges then drop to 1 a day.
  */
-export function planCoach({ now = new Date(), pro = false, waterOn = false, programOn = false, workoutAt = null, snackFor = () => null }) {
-  if (programOn) return [];
+export function planCoach({ now = new Date(), pro = false, waterOn = false, programOn = false, workoutAt = null, snackFor = () => null, morningPlan = false }) {
   const out = [];
+  const withPlan = pro && morningPlan;
+  for (let i = 0; withPlan && i < DAYS_AHEAD; i++) {
+    const date = new Date(now);
+    date.setDate(date.getDate() + i);
+    const t = at(date, 7, 30);
+    if (t > now) out.push({ at: t, ...pickFrom(MORNING_PLAN, dayIndex(date)), jack: "hi", kind: "daily_plan", type: PLAN_TYPE });
+  }
+  if (programOn) return out;
   const nearWorkout = (d) => workoutAt && Math.abs(d.getHours() * 60 + d.getMinutes() - (workoutAt.hour * 60 + workoutAt.minute)) < NEAR_WORKOUT_MIN;
   for (let i = 0; i < DAYS_AHEAD; i++) {
     const date = new Date(now);
@@ -135,7 +153,7 @@ export function planCoach({ now = new Date(), pro = false, waterOn = false, prog
       const h = r.at.getHours();
       return r.at > now && h >= MIN_HOUR && h < MAX_HOUR && !nearWorkout(r.at);
     });
-    out.push(...list.slice(0, pro ? 2 : 1));
+    out.push(...list.slice(0, pro && !withPlan ? 2 : 1));
   }
   return out;
 }
@@ -157,6 +175,20 @@ export const coachRemindersOn = () => {
 export function setCoachRemindersOn(on) {
   try {
     kv()?.setItemSync(OFF_KEY, on ? "false" : "true");
+  } catch {}
+  return syncCoachReminders();
+}
+
+export const morningPlanOn = () => {
+  try {
+    return kv()?.getItemSync(PLAN_OFF_KEY) !== "true";
+  } catch {
+    return true;
+  }
+};
+export function setMorningPlanOn(on) {
+  try {
+    kv()?.setItemSync(PLAN_OFF_KEY, on ? "false" : "true");
   } catch {}
   return syncCoachReminders();
 }
@@ -187,7 +219,11 @@ export function syncCoachReminders(user) {
 async function rebuild(user) {
   const { cancelJack, scheduleJack } = require("./jackNotifications");
   await cancelJack(COACH_TYPE);
-  if (!coachRemindersOn()) return;
+  await cancelJack(PLAN_TYPE);
+  const coachOn = coachRemindersOn();
+  const pro = require("./pro").isProActive();
+  const planOn = pro && morningPlanOn();
+  if (!coachOn && !planOn) return;
   const P = require("./programs");
   const programOn = P.PROGRAMS.some((p) => {
     if (!p.reminders || !P.remindersOn(p.key)) return false;
@@ -205,16 +241,18 @@ async function rebuild(user) {
   const { FAT_LOSS_TIPS } = require("./fatLossTips");
   const plan = planCoach({
     now: new Date(),
-    pro: require("./pro").isProActive(),
+    pro,
+    morningPlan: planOn,
     waterOn,
     programOn,
     workoutAt,
     snackFor: (n) => FAT_LOSS_TIPS[n % FAT_LOSS_TIPS.length]?.snack || null,
   });
   for (const r of plan) {
+    if (r.type === PLAN_TYPE ? !planOn : !coachOn) continue;
     try {
       await scheduleJack({
-        type: COACH_TYPE,
+        type: r.type || COACH_TYPE,
         channel: "general",
         title: r.title,
         body: r.body,

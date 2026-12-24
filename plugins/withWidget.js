@@ -41,7 +41,10 @@ const BRIDGE_FILE = "push_daily_widget.json";
 // selects the bottom tab. Must stay in step with the tab's registered name.
 const DEEP_LINK = "pushdaily://home?tab=Workouts";
 
-const kstr = (s) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\$/g, "\\$")}"`;
+const kstr = (s) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\$/g, "\\$").replace(/\n/g, "\\n")}"`;
+
+// Pro plan messages open Today's plan instead of the Workouts tab.
+const PLAN_LINK = "pushdaily://plan/today?source=widget";
 
 // Buckets are baked in from constants/widgetData.js so JS and Kotlin cannot
 // disagree about the copy.
@@ -101,13 +104,60 @@ ${BUCKET_KT}
             }
         }
 
+        /** Mirrors mealSlot() in constants/widgetData.js. */
+        private fun mealSlot(hour: Int, minute: Int): String? {
+            val t = hour * 60 + minute
+            if (t >= 7 * 60 && t < 10 * 60 + 30) return "breakfast"
+            if (t >= 12 * 60 && t < 14 * 60 + 30) return "lunch"
+            if (t >= 16 * 60 && t < 17 * 60 + 30) return "snack"
+            if (t >= 19 * 60 + 30 && t < 21 * 60 + 30) return "dinner"
+            return null
+        }
+
+        /**
+         * Today's Pro plan, or null. Null when the user isn't Pro, Pro has run
+         * out (checked against the clock, so it stops even if the app is never
+         * opened again), or the plan is from another day.
+         */
+        private fun todayPlan(state: JSONObject): JSONObject? {
+            val plan = state.optJSONObject("plan") ?: return null
+            if (!plan.optBoolean("pro", false)) return null
+            val until = plan.optLong("proUntil", 0L)
+            if (until > 0L && until < System.currentTimeMillis()) return null
+            if (plan.optInt("day", -1) != todayEpochDay()) return null
+            return plan
+        }
+
+        /** Mirrors pickPlanBucket() in constants/widgetData.js. */
+        private fun pickPlan(hour: Int, minute: Int, streak: Int, trainedToday: Boolean, plan: JSONObject?): Bucket? {
+            if (plan == null) return null
+            val slot = mealSlot(hour, minute)
+            val meals = plan.optJSONObject("meals")
+            val eaten = plan.optJSONArray("eaten")
+            var ate = false
+            if (slot != null && eaten != null) {
+                for (i in 0 until eaten.length()) if (eaten.optString(i) == slot) ate = true
+            }
+            if (slot != null && meals != null && meals.optString(slot, "").isNotEmpty() && !ate) {
+                return bucket("pro_" + slot)
+            }
+            if (trainedToday) return null
+            if (streak > 0 && hour >= 19) return null
+            if (hour < 12) return bucket("pro_plan")
+            if (hour >= 15) return bucket("pro_skip")
+            return null
+        }
+
         private fun pick(
             hour: Int,
+            minute: Int,
             streak: Int,
             trainedToday: Boolean,
             everTrained: Boolean,
-            daysSinceLast: Int
+            daysSinceLast: Int,
+            plan: JSONObject?
         ): Bucket {
+            pickPlan(hour, minute, streak, trainedToday, plan)?.let { return it }
             if (trainedToday) return bucket("done_today")
             if (!everTrained) return bucket("welcome")
             // Genuinely lapsed, not merely resting — see widgetData.js.
@@ -166,7 +216,14 @@ ${BUCKET_KT}
 
             val cal = Calendar.getInstance()
             val hour = cal.get(Calendar.HOUR_OF_DAY)
-            val b = pick(hour, streak, trainedToday, everTrained, daysSinceLast)
+            val minute = cal.get(Calendar.MINUTE)
+            val plan = todayPlan(state)
+            val b = pick(hour, minute, streak, trainedToday, everTrained, daysSinceLast, plan)
+            val isPlan = b.id.startsWith("pro_")
+            val food = if (isPlan && plan != null)
+                plan.optJSONObject("meals")?.optString(b.id.removePrefix("pro_"), "") ?: ""
+            else ""
+            val workout = plan?.optString("workout", "")?.ifEmpty { null } ?: "Today's workout"
 
             // Day-of-year rotation: the line changes daily instead of flicking
             // to a new one on every half-hourly refresh.
@@ -178,6 +235,8 @@ ${BUCKET_KT}
                 .replace("{streak}", streak.toString())
                 .replace("{days}", if (streak == 1) "1 day" else streak.toString() + " days")
                 .replace("{next}", (streak + 1).toString())
+                .replace("{food}", food)
+                .replace("{workout}", workout)
 
             val views = RemoteViews(context.packageName, R.layout.push_daily_widget)
             views.setTextViewText(R.id.widget_message, text)
@@ -213,7 +272,9 @@ ${BUCKET_KT}
             // Workouts tab rather than the default launch route — someone
             // tapping a nudge to train should land on the workouts, not wherever
             // the app happened to be. setPackage keeps the intent internal.
-            val launch = Intent(Intent.ACTION_VIEW, Uri.parse(${kstr(DEEP_LINK)})).apply {
+            // b= tells analytics which message was tapped.
+            val link = (if (isPlan) ${kstr(PLAN_LINK)} else ${kstr(DEEP_LINK)}) + "&b=" + b.id
+            val launch = Intent(Intent.ACTION_VIEW, Uri.parse(link)).apply {
                 setPackage(context.packageName)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }

@@ -341,6 +341,10 @@ export const openFromNotification = (data = {}) => {
         router.push({ pathname: "/discover/program", params: { key: String(data?.key || "fatloss") } }),
       );
       return true;
+    case "daily_plan":
+      // "Your plan for today is ready" → Today's plan.
+      navigateWhenReady(() => router.push({ pathname: "/plan/today", params: { source: "notification" } }));
+      return true;
     case "coach":
       // A water / walk / snack nudge → the Workouts tab.
       openTab("Workouts");

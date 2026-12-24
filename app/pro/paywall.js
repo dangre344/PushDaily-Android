@@ -35,6 +35,7 @@ import {
   purchasePlan,
   purchasesAvailable,
   removeCoupon,
+  offerUrgency,
   restorePro,
   savedCoupon,
 } from "../../constants/pro";
@@ -58,15 +59,16 @@ const TERMS_URL = process.env.EXPO_PUBLIC_TERMS_URL || "";
 const PRIVACY_URL = process.env.EXPO_PUBLIC_PRIVACY_URL || "";
 
 // Free vs Pro. A string is a partial allowance; true/false = ✅ / ❌.
+// Kept short on purpose: related features are grouped into one row each, so
+// the whole table fits above the plans and reads at a glance.
 const COMPARE = [
-  { label: "All standard workouts", free: true, pro: true },
-  { label: "Custom plans & reports", free: true, pro: true },
-  { label: "Fat Loss & Sculpt plans", free: false, pro: true },
-  { label: "New moves every 28 days", free: false, pro: true },
+  { label: "Workouts & custom plans", free: true, pro: true },
+  { label: "28-day plans, new every cycle", free: false, pro: true },
+  { label: "Daily workout + meal plan", free: false, pro: true },
+  { label: "Diet, calories & macros", free: false, pro: true },
   { label: "Pro sessions", free: "Video unlock", pro: true },
   { label: "Chat with Jack", free: `${FREE_CHATS_PER_DAY} / day`, pro: `${PRO_CHATS_PER_DAY} / day` },
-  { label: "Diet & meal guidance", free: false, pro: true },
-  { label: "Habit reminders", free: "Water, walks", pro: "+ Snacks" },
+  { label: "Reminders & widget", free: "Basic", pro: "+ Meals & plan" },
   { label: "Ad-free", free: false, pro: true },
 ];
 
@@ -219,6 +221,8 @@ export default function PaywallScreen() {
 
   // Tick once a second only while a real countdown is on screen.
   const endsAt = offer?.endsAt && offer.endsAt > now ? offer.endsAt : null;
+  // Real end date; a countdown only in the last 3 days (see offerUrgency).
+  const urg = offerUrgency(endsAt, now);
   useEffect(() => {
     if (!offer?.endsAt) return;
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -357,7 +361,7 @@ export default function PaywallScreen() {
   }
 
   const trial = plan?.trialDays > 0 ? plan.trialDays : 0;
-  const yearlySave = plans?.find((p) => p.months === 12 && p.saveAmount > 0) || null;
+  const yearlySave = plans?.find((p) => p.months === 12 && p.anchorSave > 0) || null;
   const period = (p) => (p.months >= 12 ? "/year" : p.months === 1 ? "/month" : ` every ${p.months} months`);
   const ctaLabel = !available
     ? "Coming soon"
@@ -460,10 +464,18 @@ export default function PaywallScreen() {
                   : offer?.banner || "Limited offer"}
               {offer?.badge ? ` · ${offer.badge}` : ""}
             </Text>
-            {endsAt ? (
+            {urg.timer ? (
               <View style={styles.timer}>
                 <Ionicons name="time-outline" size={ms(12)} color="#B91C1C" />
-                <Text style={styles.timerText}>Ends in {fmtLeft(endsAt - now)}</Text>
+                <Text style={styles.timerText}>
+                  {urg.level === "last" ? "Last day · " : ""}
+                  {fmtLeft(endsAt - now)} left
+                </Text>
+              </View>
+            ) : urg.level === "soft" ? (
+              <View style={styles.timer}>
+                <Ionicons name="flash" size={ms(12)} color="#B91C1C" />
+                <Text style={styles.timerText}>Limited time</Text>
               </View>
             ) : null}
           </View>
@@ -710,7 +722,9 @@ export default function PaywallScreen() {
                 const tag =
                   p.trialDays
                     ? `${p.trialDays} DAYS FREE`
-                    : p.couponApplied && p.introPrice
+                    : p.introPrice && p.anchorPct >= 10
+                      ? `SAVE ${p.anchorPct}%`
+                      : p.couponApplied && p.introPrice
                       ? String(offer?.badge || "COUPON APPLIED").toUpperCase()
                       : p.savePct >= 10
                         ? `SAVE ${p.savePct}%`
@@ -742,6 +756,12 @@ export default function PaywallScreen() {
                       <View style={[styles.radio, on && styles.radioOn]}>{on ? <View style={styles.radioDot} /> : null}</View>
                       <Text style={styles.planTitle}>{p.title}</Text>
                     </View>
+                    {p.anchorNumber ? (
+                      // 12 × the monthly price: real, and labelled as such.
+                      <Text style={styles.planStrikeRow} numberOfLines={1} adjustsFontSizeToFit>
+                        <Text style={styles.planStrike}>{fmtMoney(p.anchorNumber, p.currency)}</Text> if monthly
+                      </Text>
+                    ) : null}
                     <Text style={styles.planPrice} numberOfLines={1} adjustsFontSizeToFit>
                       {p.introPrice || p.price}
                       {p.introPrice ? null : <Text style={styles.planPer}>{period(p)}</Text>}
@@ -757,8 +777,9 @@ export default function PaywallScreen() {
               <View style={styles.saveRow}>
                 <Ionicons name="trending-down" size={ms(13)} color={colors.success} />
                 <Text style={styles.saveText} numberOfLines={1} adjustsFontSizeToFit>
-                  Yearly saves <Text style={styles.saveStrong}>{fmtMoney(yearlySave.saveAmount, yearlySave.currency)}</Text> a year vs
-                  monthly
+                  {yearlySave.introPrice ? "This offer saves " : "Yearly saves "}
+                  <Text style={styles.saveStrong}>{fmtMoney(yearlySave.anchorSave, yearlySave.currency)}</Text>
+                  {yearlySave.introPrice ? " in year one vs monthly" : " a year vs monthly"}
                 </Text>
               </View>
             ) : null}
@@ -898,6 +919,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
   },
   planHead: { flexDirection: "row", alignItems: "center", gap: 8 },
+  planStrikeRow: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(10.5), color: colors.textLight, marginTop: 4 },
+  planStrike: { textDecorationLine: "line-through", fontFamily: "OpenSans_700Bold", color: colors.textLight },
   planPrice: { fontFamily: "OpenSans_800ExtraBold", fontSize: ms(17), lineHeight: ms(23), color: colors.text, marginTop: 2 },
   planPer: { fontFamily: "OpenSans_600SemiBold", fontSize: ms(12), color: colors.textMuted },
   plansLoading: { height: ms(96) },

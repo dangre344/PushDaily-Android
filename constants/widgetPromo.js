@@ -72,6 +72,8 @@ export const syncWidget = async ({
     const since = daysSinceLast ?? -1;
 
     const payload = {
+      // Keep the Pro plan part written by syncWidgetPlan.
+      ...readBridge(),
       // First name only: the widget re-splits it anyway, but there is no
       // reason to put a surname on someone's home screen.
       name: (name || "").trim().split(/\s+/)[0] || "",
@@ -93,6 +95,61 @@ export const syncWidget = async ({
   } catch (e) {
     // A stale widget is a cosmetic problem — never let it break a screen.
     Logger.log("[Widget] sync failed:", String(e));
+  }
+};
+
+function readBridge() {
+  try {
+    const f = new File(Paths.document, BRIDGE_FILE);
+    return f.exists ? JSON.parse(f.textSync()) || {} : {};
+  } catch {
+    return {};
+  }
+}
+
+/** A widget line fits ~20 characters: "Soya curry, sabzi & roti" → "Soya curry". */
+export function shortForWidget(text, max = 20) {
+  const t = String(text || "").trim();
+  if (t.length <= max) return t;
+  const head = t.split(/,| with | & | and /i)[0].trim();
+  if (head.length <= max && head.length >= 4) return head;
+  return t.slice(0, max - 1).replace(/\s+\S*$/, "") + "…";
+}
+
+/**
+ * Pro: today's plan for the widget (meal names, what's eaten, the workout).
+ * `plan` null clears it, e.g. when Pro has ended. Meal names only — nothing
+ * personal — as a home screen is visible to anyone nearby.
+ * The widget checks `proUntil` and `day` itself against the clock.
+ */
+export const syncWidgetPlan = ({ plan = null, diet = "veg", eaten = {}, proUntil = null } = {}) => {
+  if (Platform.OS !== "android") return;
+  try {
+    const data = { ...readBridge() };
+    if (!plan) {
+      if (!data.plan) return;
+      data.plan = null;
+    } else {
+      const meals = {};
+      for (const m of plan.meals?.meals || []) {
+        const opts = diet === "veg" ? m.veg : m.nonveg;
+        const pickedIdx = eaten[m.id]?.option ?? 0;
+        const o = opts?.[pickedIdx] || opts?.[0];
+        if (o) meals[m.id] = shortForWidget(o.title);
+      }
+      const w = plan.workout || {};
+      data.plan = {
+        pro: true,
+        proUntil: proUntil || 0,
+        day: localEpochDay(),
+        meals,
+        eaten: Object.keys(eaten || {}).filter((k) => eaten[k]),
+        workout: w.kind === "done" || w.kind === "rest" ? "" : shortForWidget(String(w.title || "").replace(/^28-Day /, "")),
+      };
+    }
+    new File(Paths.document, BRIDGE_FILE).write(JSON.stringify(data));
+  } catch (e) {
+    Logger.log("[Widget] plan sync failed:", String(e));
   }
 };
 

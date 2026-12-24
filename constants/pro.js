@@ -502,6 +502,27 @@ export function packagePeriodOk(pkg) {
 }
 
 /** Offer info for the paywall: { reason, banner, badge, endsAt (ms), coupon, theme } */
+/**
+ * How loudly to talk about an offer's end. Always the REAL end date (Play
+ * policy and India's dark-pattern rules ban fake timers):
+ *  - more than 3 days left: "Limited-time price", no date, no timer
+ *    (a far-off date reads as "plenty of time, decide later");
+ *  - last 3 days: "Only N days left" with a live countdown;
+ *  - last 24 hours: "Last day" with an hours/minutes countdown.
+ * @returns {{level:"none"|"soft"|"days"|"last", label:string, timer:boolean}}
+ */
+export const URGENT_WINDOW_MS = 3 * 86400000;
+export function offerUrgency(endsAt, now = Date.now()) {
+  const left = endsAt ? endsAt - now : 0;
+  if (!endsAt || left <= 0) return { level: "none", label: "", timer: false };
+  if (left > URGENT_WINDOW_MS) return { level: "soft", label: "Limited-time price", timer: false };
+  if (left > 86400000) {
+    const d = Math.ceil(left / 86400000);
+    return { level: "days", label: `Only ${d} days left`, timer: true };
+  }
+  return { level: "last", label: "Last day", timer: true };
+}
+
 export let currentOffer = { reason: "default", banner: null, badge: null, endsAt: null, coupon: null, theme: null };
 
 /**
@@ -571,6 +592,8 @@ export async function getPlans() {
         const introCycles = intro?.billingCycleCount || 1;
         const introUnit = intro?.billingPeriod?.unit; // DAY | WEEK | MONTH | YEAR
         const introValue = (intro?.billingPeriod?.value || 1) * introCycles;
+        const introNumber = intro?.price?.amountMicros ? intro.price.amountMicros / 1e6 : null;
+        const introMonths = introUnit === "YEAR" ? introValue * 12 : introUnit === "MONTH" ? introValue : 0;
         return {
           id: pkg.identifier,
           pkg,
@@ -582,6 +605,8 @@ export async function getPlans() {
           perMonthNumber: months ? (Number(p.price) || 0) / months : null,
           trialDays,
           introPrice,
+          introNumber,
+          introMonths,
           introLabel: introPrice
             ? `${introPrice} for the first ${introValue > 1 ? `${introValue} ` : ""}${String(introUnit || "MONTH").toLowerCase()}${introValue > 1 ? "s" : ""}`
             : null,
@@ -592,6 +617,16 @@ export async function getPlans() {
       })
       .filter((x) => x.price);
     const monthly = plans.find((x) => x.months === 1);
+    // An offer offering may hold only the yearly plan: compare against the
+    // real monthly price from the regular offering instead (same store,
+    // same country), so the crossed-out total is still a true one.
+    let monthlyRef = monthly;
+    if (!monthlyRef) {
+      const mp = (offerings?.current?.availablePackages || []).find(
+        (k) => monthsIn(k.product?.subscriptionPeriod) === 1 || k.packageType === "MONTHLY",
+      );
+      if (mp?.product?.price) monthlyRef = { priceNumber: Number(mp.product.price) || 0, price: mp.product.priceString };
+    }
     for (const plan of plans) {
       plan.savePct =
         monthly && plan.months > 1 && monthly.priceNumber
@@ -600,6 +635,16 @@ export async function getPlans() {
       // Money saved over the plan's length against paying monthly.
       plan.monthlyTotal = plan.savePct > 0 ? monthly.priceNumber * plan.months : 0;
       plan.saveAmount = plan.monthlyTotal ? plan.monthlyTotal - plan.priceNumber : 0;
+      // The honest "was" price: what the same months cost on the monthly plan
+      // (a real price, from this country's Play prices). Never an invented
+      // list price. With an offer that covers the whole first period, the
+      // saving is worked out on the offer price actually charged.
+      const paid = plan.introNumber && plan.introMonths >= plan.months ? plan.introNumber : plan.priceNumber;
+      const total = monthlyRef && plan.months > 1 ? monthlyRef.priceNumber * plan.months : 0;
+      plan.anchorNumber = total > paid ? total : 0;
+      plan.anchorPct = plan.anchorNumber ? Math.round((1 - paid / plan.anchorNumber) * 100) : 0;
+      plan.anchorSave = plan.anchorNumber ? plan.anchorNumber - paid : 0;
+      plan.monthlyPrice = plan.anchorNumber ? monthlyRef.price : null;
     }
     plansStatus = plans.length ? "ok" : "none";
     return plans.sort((a, b) => b.months - a.months);

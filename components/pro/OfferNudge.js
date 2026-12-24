@@ -27,6 +27,7 @@ import {
   onProChange,
   planProps,
   purchasePlan,
+  offerUrgency,
   purchasesAvailable,
 } from "../../constants/pro";
 import {
@@ -56,6 +57,8 @@ let launchChecked = false; // one try per app launch
 const offerKey = (o) => o.coupon || o.theme || o.banner || o.reason || "offer";
 
 const endsText = (t, now = Date.now()) => {
+  // Far off: no date at all (it reads as "decide later"). See offerUrgency.
+  if (offerUrgency(t, now).level === "soft") return "";
   const d = new Date(t);
   const today = new Date(now);
   const tomorrow = new Date(now + 86400000);

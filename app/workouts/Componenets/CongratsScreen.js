@@ -33,6 +33,7 @@ import ProgramCongrats from "../../../components/program/ProgramCongrats";
 import { Logger } from "../../../constants/Logger";
 import { minutesSinceWidget, spendWidgetOpen } from "../../../constants/launchSource";
 import { trackEvent } from "../../../constants/mixpanel";
+import { refreshWidgetPlan, spendPlanWorkout, trackPlanAction } from "../../../constants/todayPlan";
 import { workoutType } from "../../../constants/workoutType";
 import { markMotherhoodWorkout } from "../../../constants/motherhood";
 import { scaling } from "../../../constants/useScaling";
@@ -176,7 +177,13 @@ const CongratsScreen = ({
       durationMinutes: Math.round((durationSec / 60) * 10) / 10,
       from_widget: !!fromWidget,
     };
+    // Started from Today's plan (pop-up, plan screen) in the last 3 hours?
+    const planSource = spendPlanWorkout();
+    props.today_plan = !!planSource;
     trackEvent("Exercise Completed", props);
+    if (planSource) trackPlanAction("Today Plan Workout Completed", { ...props, source: planSource });
+    // Pro widget: the workout is done, so no more "still waiting" lines.
+    refreshWidgetPlan(user);
     // Home-screen widget funnel: its own event, once per widget tap.
     if (fromWidget) {
       trackEvent("Widget Workout Completed", { ...props, minutes_since_widget: minutesSinceWidget() });
