@@ -1202,6 +1202,24 @@ export default {
       return json({ questions, date: row?.date || null, fresh: row?.date === today });
     }
 
+    // One recipe (ingredients and steps) from TheMealDB. The supporter key stays
+    // here; answers are cached at the edge, so repeat views cost nothing.
+    if (body?.mode === "recipe") {
+      const id = String(body.id || "");
+      if (!/^\d{4,7}$/.test(id)) return json({ error: "bad_request" }, 400);
+      if (!env.MEALDB_KEY) return json({ error: "not_configured" }, 503);
+      try {
+        const res = await fetch(
+          `https://www.themealdb.com/api/json/v1/${encodeURIComponent(env.MEALDB_KEY)}/lookup.php?i=${id}`,
+          { cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": 604800, "400-599": 0 } }, signal: AbortSignal.timeout(8000) },
+        );
+        const meal = res.ok ? (await res.json())?.meals?.[0] : null;
+        return meal ? json({ meal }) : json({ error: "not_found" }, res.ok ? 404 : 502);
+      } catch {
+        return json({ error: "upstream" }, 502);
+      }
+    }
+
     // Global push-up leaderboard for the current UTC day.
     if (body?.mode === "leaderboard") {
       const limit = Math.min(Number(body.limit) || 10, 50);

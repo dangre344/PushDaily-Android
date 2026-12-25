@@ -1,4 +1,5 @@
 import { Mixpanel } from "mixpanel-react-native";
+import { mirrorEvent, mirrorScreen, setAnalyticsUser } from "./analytics";
 import { Logger } from "./Logger";
 import { isScreenTrackingEnabled } from "./remoteConfig";
 
@@ -52,6 +53,7 @@ const proProps = () => {
 // ─── Core event tracking ─────────────────────────────────────────────────────
 export const trackEvent = async (eventName, properties = {}) => {
   const pro = proProps(); // as it was when the event happened
+  mirrorEvent(eventName, { ...pro, ...properties }); // Firebase Analytics
   try {
     if (!(await ensureReady())) {
       Logger.log("[Mixpanel · debug, not sent]", eventName, properties);
@@ -83,6 +85,7 @@ export const trackScreen = async (screenName, properties = {}) => {
   if (!screenName) return;
   const previous = lastScreen;
   lastScreen = screenName;
+  mirrorScreen(screenName, previous); // Firebase is free: always sent
   // Flag off → no event, no cost. Pro members are few and always followed.
   if (!isScreenTrackingEnabled() && !proProps().is_pro) return;
 
@@ -101,6 +104,7 @@ export const trackScreen = async (screenName, properties = {}) => {
  * their distinct id.
  */
 export const registerUser = async (userId, profile = {}) => {
+  setAnalyticsUser(userId); // Firebase gets the random ID only, no profile
   try {
     if (!(await ensureReady())) return;
 
@@ -138,6 +142,7 @@ export const registerUser = async (userId, profile = {}) => {
  * app launch when we already know who the user is.
  */
 export const identifyUser = async (userId, properties = {}) => {
+  setAnalyticsUser(userId);
   try {
     if (!(await ensureReady())) return;
 
@@ -201,6 +206,7 @@ export const incrementUserProperty = async (property, value = 1) => {
 };
 
 export const resetMixpanel = async () => {
+  setAnalyticsUser(null);
   try {
     if (!(await ensureReady())) return;
     mixpanel.reset();

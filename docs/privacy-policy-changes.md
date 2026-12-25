@@ -1,6 +1,6 @@
 # Privacy Policy for Push Daily Home Workout
 
-**Last updated: December 20, 2026**
+**Last updated: December 25, 2026**
 
 ## Privacy Policy
 
@@ -47,7 +47,7 @@ We may collect limited personal information such as:
 
 - **Period tracking, workout history and water intake are stored on Your Device. Period tracking data is never uploaded or shared with anyone.**
 - **A summary of Your workouts is sent to Our AI service only if You ask for a progress review.**
-- **When You finish a workout, Google Analytics for Firebase receives the number of exercises and the duration, to measure our ad campaigns.**
+- **When You finish a workout, Google Analytics for Firebase receives the number of exercises and the duration, to measure our ad campaigns. It also receives how You use the app: the screens and features You open, workouts and plan steps You start or finish, notifications and widget messages You tap, and Pro purchase steps (plan and price, never payment details), linked to a random app ID. It does not receive Your name, body details, chat messages, food-scan results or period data.**
 
 #### Usage Data
 
@@ -55,7 +55,7 @@ Usage Data is collected automatically and may include:
 
 - IP address
 - Device type and ID, **including the advertising ID**
-- **An anonymous user ID created by Firebase**
+- **An anonymous user ID created by Firebase, and a random ID created by the app**
 - Operating system **and app version**
 - App usage behavior (screens visited, duration, etc.)
 - **Crash reports, and how You found the app**
@@ -145,13 +145,14 @@ We may share your data:
 
 - **Google Play: payments, subscriptions and app updates**
 - **RevenueCat: subscription status and purchase history**
-- **Google Firebase: anonymous sign-in, crash reports, notifications, app settings and campaign measurement**
+- **Google Firebase: anonymous sign-in, crash reports, notifications, app settings, app usage analytics and campaign measurement. We may export this usage data to Google BigQuery to analyse it**
 - **Google AdMob: advertising**
-- **Mixpanel: app usage, Pro status and purchase steps (plan and price, never payment details), name, gender, age, height, weight, goal, fitness level, food-scan results, and chat messages with the AI trainer and its replies**
+- **Mixpanel: app usage, Pro status and purchase steps (plan and price, never payment details), name, gender, age, height, weight, goal, fitness level, food-scan results, recipe searches and recipes opened, and chat messages with the AI trainer and its replies**
 - **Google Gemini and Groq: AI replies and label reading**
 - **Cloudflare: Our server. It counts AI requests by user ID and by network. Network addresses used for this are stored only in scrambled (hashed) form.**
 - **Supabase: Our database for the leaderboard, subscription status, pre-registrations and usage counts**
 - **Open Food Facts: barcode lookup**
+- **TheMealDB: recipes and their photos. Photos load directly from TheMealDB, which sees Your IP address, as any website does**
 
 We do NOT sell your personal data.
 

@@ -12,6 +12,7 @@ crons = ["5 0 * * *", "0 4 * * *", "30 13 * * *"]
 # Secrets are NOT stored here. Set them with:
 #   wrangler secret put GEMINI_KEY
 #   wrangler secret put APP_TOKEN
+#   wrangler secret put MEALDB_KEY    (recipes: TheMealDB supporter key)
 #   wrangler secret put ADMIN_TOKEN   (manual broadcast / quiz triggers)
 #
 # Optional: a free KV namespace for server-side per-device rate limiting.

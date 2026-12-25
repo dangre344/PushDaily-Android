@@ -59,6 +59,7 @@ import { claimStartupSlot } from "../../constants/proOffer";
 import WaterPromptModal from "./Componenets/WaterPromptModal";
 import WorkoutLevelModal from "./Componenets/WorkoutLevelModal";
 import ActivePlans from "../../components/program/ActivePlans";
+import { RecapCard } from "../../components/recap/RecapEntry";
 
 // Quick starts: just these four (Pregnancy and Kegel only for adults, see
 // constants/quickStartOrder.js). Everything else lives in Discover.
@@ -396,6 +397,9 @@ export default function WorkoutScreen() {
               {FOOD_SCAN_ENABLED ? <ScanButton /> : null}
             </View>
           </View>
+
+          {/* Year recap; dates in constants/recap.js. */}
+          <RecapCard />
 
           {/* One card for today: mascot, the last 7 days, totals and the
               "plan my session" flow — previously three separate cards. */}

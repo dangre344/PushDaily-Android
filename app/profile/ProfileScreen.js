@@ -24,6 +24,7 @@ import NotificationDialog from "../../components/ui/NotificationDialog";
 import { maybeAskForReview } from "../../constants/appReview";
 import { bubbleScrollFade } from "../../constants/bubbleMessage";
 import { colors, isDark } from "../../constants/colors";
+import { RECIPES_ENABLED } from "../../constants/features";
 import { successHaptic, tapHaptic } from "../../constants/haptics";
 import { enableNotifications, useNotificationPermission } from "../../constants/notificationPermission";
 import { Logger } from "../../constants/Logger";
@@ -187,6 +188,9 @@ const MENU_SECTIONS = [
         icon: "restaurant-outline",
         key: "todayplan",
       },
+      ...(RECIPES_ENABLED
+        ? [{ label: "Recipes", subtitle: "Ideas with calories & steps", icon: "fast-food-outline", key: "recipes", isNew: true }]
+        : []),
       { label: "Milestones", icon: "trophy-outline", key: "milestones" },
       {
         label: "Water & Period",
@@ -441,6 +445,8 @@ const MenuRow = ({
           } else if (item.key === "todayplan") {
             // Free users see what it includes and the way to Pro.
             router.push({ pathname: "/plan/today", params: { source: "profile" } });
+          } else if (item.key === "recipes") {
+            router.push({ pathname: "/recipes", params: { source: "profile" } });
           } else if (item.key === "scanfood") {
             router.push("/scan/food");
           } else if (item.key === "support") {
@@ -492,7 +498,10 @@ const MenuRow = ({
           </View>
         )}
         <View style={menuStyles.labelWrap}>
-          <Text style={menuStyles.label}>{item.label}</Text>
+          <View style={menuStyles.labelRow}>
+            <Text style={menuStyles.label}>{item.label}</Text>
+            {item.isNew ? <Text style={menuStyles.newTag}>NEW</Text> : null}
+          </View>
           {item.subtitle ? (
             <View style={menuStyles.subRow}>
               {item.subIcon ? <Ionicons name={item.subIcon} size={ms(13)} color="#10B981" /> : null}
@@ -1423,6 +1432,18 @@ const notifStyles = StyleSheet.create({
 });
 
 const menuStyles = StyleSheet.create({
+  labelRow: { flexDirection: "row", alignItems: "center", gap: ms(7) },
+  newTag: {
+    fontFamily: "OpenSans_800ExtraBold",
+    fontSize: ms(9),
+    letterSpacing: 0.6,
+    color: "#FFFFFF",
+    backgroundColor: colors.primary,
+    borderRadius: 999,
+    overflow: "hidden",
+    paddingHorizontal: ms(7),
+    paddingVertical: ms(1.5),
+  },
   row: {
     flexDirection: "row",
     alignItems: "center",

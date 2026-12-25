@@ -34,6 +34,7 @@ import { syncWaitlist } from "../../constants/proWaitlist";
 import { rememberWorkoutTime, syncProgramReminders } from "../../constants/programReminders";
 import { syncCoachReminders } from "../../constants/coachReminders";
 import TodayPlanPopup from "../../components/pro/TodayPlanPopup";
+import { RecapPopup } from "../../components/recap/RecapEntry";
 import { registerTabNavigation } from "../../constants/tabNavigation.js";
 import { scaling } from "../../constants/useScaling";
 import DiscoverScreen from "../discover/DiscoverScreen.js";
@@ -320,6 +321,8 @@ export default function AppLayout() {
       {/* Rare reminder of a live yearly offer, above the tab bar. */}
       <OfferNudge tab={tab} blocked={showTour} />
       <TodayPlanPopup blocked={showTour} />
+      {/* Year recap, once; dates in constants/recap.js. */}
+      <RecapPopup blocked={showTour} />
     </SafeAreaView>
   );
 }

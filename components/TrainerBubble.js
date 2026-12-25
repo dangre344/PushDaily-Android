@@ -42,6 +42,8 @@ const HIDDEN_ON = [
   "/index",
   "/Splash",
   "/event/pushup",
+  "/recap",
+  "/recipes",
 ];
 
 /**
