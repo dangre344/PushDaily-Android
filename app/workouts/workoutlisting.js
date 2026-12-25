@@ -1,11 +1,11 @@
-import { Ionicons, Octicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useNavigation } from "@react-navigation/native";
+import { Image as ExpoImage } from "expo-image";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Animated,
-  FlatList,
   Image,
   Modal,
   Pressable,
@@ -15,18 +15,50 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { BannerAd, BannerAdSize } from "react-native-google-mobile-ads";
+import { BannerAd, BannerAdSize } from "../../ads/ProBannerAd";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AD_UNIT_IDS } from "../../ads/Admobmanager.js";
 import { Button } from "../../components/ui/Button.js";
 import IconWithText from "../../components/ui/IconWithText";
-import { colors } from "../../constants/colors";
+import { colors, isDark } from "../../constants/colors";
 import { workoutListGlobal } from "../../constants/Constants.js";
+import { findPlan } from "../../constants/customWorkouts";
+import { fromWidget } from "../../constants/launchSource";
+import { trackEvent } from "../../constants/mixpanel";
+import { hasAccess, unlockTarget, spendPassFor } from "../../constants/proAccess";
+import ProUnlockSheet from "../../components/pro/ProUnlockSheet";
+import { workoutType } from "../../constants/workoutType";
 import { Logger } from "../../constants/Logger.js";
 import { scaling } from "../../constants/useScaling.js";
 
 const { scaleHeight, scaleWidth, moderateScale } = scaling();
+
+/**
+ * The pulsing Start button. Its own component so the pulse never re-renders
+ * the screen and its list.
+ */
+function StartButton({ label, onStart }) {
+  const startPulse = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    // Gentle breathing pulse on the button so it reads as "tap me".
+    const pulse = Animated.loop(
+      Animated.sequence([
+        Animated.timing(startPulse, { toValue: 1.035, duration: 900, useNativeDriver: true }),
+        Animated.timing(startPulse, { toValue: 1, duration: 900, useNativeDriver: true }),
+      ]),
+    );
+    pulse.start();
+    return () => pulse.stop();
+  }, [startPulse]);
+
+  return (
+    <Animated.View style={{ transform: [{ scale: startPulse }] }}>
+      <Button title={label} style={styles.startButton} onPress={onStart} />
+    </Animated.View>
+  );
+}
 
 export default function WorkoutListingScreen({ route }) {
   const navigation = useNavigation();
@@ -34,6 +66,7 @@ export default function WorkoutListingScreen({ route }) {
   const { t } = useTranslation();
 
   const [previewImage, setPreviewImage] = useState(null);
+  const [unlockFor, setUnlockFor] = useState(null);
   const [previewTitle, setPreviewTitle] = useState("");
 
   const imagePreviewOpacity = useRef(new Animated.Value(0)).current;
@@ -41,8 +74,15 @@ export default function WorkoutListingScreen({ route }) {
 
   const scrollY = useRef(new Animated.Value(0)).current;
 
-  const { selectedBodyPart } = useLocalSearchParams();
-  const bodyPartObj = selectedBodyPart ? JSON.parse(selectedBodyPart) : null;
+  const { selectedBodyPart, focus } = useLocalSearchParams();
+  // The param can arrive from a deep link, so it may not be valid JSON; a null
+  // here lands on the "Workout not found" state below.
+  let bodyPartObj = null;
+  try {
+    bodyPartObj = selectedBodyPart ? JSON.parse(selectedBodyPart) : null;
+  } catch (e) {
+    Logger.warn("[WorkoutListing] Bad selectedBodyPart param:", e?.message);
+  }
 
   Logger.log("Received bodyPart in WorkoutListingScreen:", selectedBodyPart);
 
@@ -50,12 +90,21 @@ export default function WorkoutListingScreen({ route }) {
   const HEADER_MIN_HEIGHT = moderateScale(96);
   const HEADER_SCROLL_DISTANCE = HEADER_MAX_HEIGHT - HEADER_MIN_HEIGHT;
 
-  const workouts = workoutListGlobal.find(
-    (item) =>
-      item.workoutId === bodyPartObj?.id &&
-      item.bodyPart === bodyPartObj?.name &&
-      item.level === bodyPartObj?.level,
-  );
+  // Built-in plan, or one of the user's custom workouts (level "Custom").
+  const workouts = findPlan(bodyPartObj?.id, bodyPartObj?.name, bodyPartObj?.level);
+
+  // Opened from a Discover exercise search result: show that exercise's
+  // steps straight away (once), after the screen has settled.
+  const openPreviewRef = useRef(null);
+  const focusDoneRef = useRef(false);
+  useEffect(() => {
+    if (!focus || focusDoneRef.current || !workouts) return;
+    const ex = workouts.workoutList?.find((e) => e?.name === focus);
+    if (!ex) return;
+    focusDoneRef.current = true;
+    const t = setTimeout(() => openPreviewRef.current?.(ex.photo, ex.name), 450);
+    return () => clearTimeout(t);
+  }, [focus, workouts]);
 
   if (!workouts) {
     return (
@@ -84,9 +133,22 @@ export default function WorkoutListingScreen({ route }) {
     return sum + reps;
   }, 0);
 
-  const headerHeight = scrollY.interpolate({
+  // Everything below runs on the native driver (transform/opacity only), so
+  // scrolling never waits on the JS thread. The header used to shrink by
+  // animating its height — a layout change every frame, JS-driven. Now it keeps
+  // its height and slides up by the same distance, leaving the same
+  // HEADER_MIN_HEIGHT strip on screen.
+  const headerTranslateY = scrollY.interpolate({
     inputRange: [0, HEADER_SCROLL_DISTANCE],
-    outputRange: [HEADER_MAX_HEIGHT, HEADER_MIN_HEIGHT],
+    outputRange: [0, -HEADER_SCROLL_DISTANCE],
+    extrapolate: "clamp",
+  });
+
+  // The top back button rides against the slide, so it stays put until the
+  // compact header (with its own back button) fades in.
+  const overlayTranslateY = scrollY.interpolate({
+    inputRange: [0, HEADER_SCROLL_DISTANCE],
+    outputRange: [0, HEADER_SCROLL_DISTANCE],
     extrapolate: "clamp",
   });
 
@@ -102,9 +164,10 @@ export default function WorkoutListingScreen({ route }) {
     extrapolate: "clamp",
   });
 
+  // Gentle parallax: the photo moves up a little slower than the header.
   const imageTranslateY = scrollY.interpolate({
     inputRange: [0, HEADER_SCROLL_DISTANCE],
-    outputRange: [0, -45],
+    outputRange: [0, HEADER_SCROLL_DISTANCE * 0.35],
     extrapolate: "clamp",
   });
 
@@ -132,13 +195,22 @@ export default function WorkoutListingScreen({ route }) {
     extrapolate: "clamp",
   });
 
-  const listTranslateY = scrollY.interpolate({
-    inputRange: [0, HEADER_SCROLL_DISTANCE],
-    outputRange: [0, -8],
-    extrapolate: "clamp",
-  });
-
   const handleStartWorkout = () => {
+    // A locked Pro session can be reached by a link or notification: offer
+    // Pro / a video unlock before starting.
+    if (workouts && !hasAccess(workouts)) {
+      setUnlockFor(unlockTarget(workouts));
+      return;
+    }
+    // A video pass covers ONE play: use it up now (Pro members don't need one).
+    spendPassFor(workouts);
+    trackEvent("Workout Started", {
+      bodyPart: workouts?.bodyPart || "",
+      level: workouts?.level || "",
+      workout_type: workoutType(workouts),
+      exercises: workouts?.workoutList?.length || 0,
+      from_widget: fromWidget(),
+    });
     Logger.log(
       "Navigating to WorkoutDetail with selectedBodyPart:",
       bodyPartObj?.id,
@@ -185,6 +257,8 @@ export default function WorkoutListingScreen({ route }) {
     ]).start();
   };
 
+  openPreviewRef.current = openImagePreview;
+
   const closeImagePreview = () => {
     Animated.parallel([
       Animated.timing(imagePreviewOpacity, {
@@ -203,79 +277,72 @@ export default function WorkoutListingScreen({ route }) {
     });
   };
 
+  // Rows are plain views: no per-row scroll animation to recompute every
+  // frame. expo-image decodes each photo at thumbnail size, not full size.
+  // Rows form one grouped card (hairline dividers) instead of ten separate
+  // shadowed cards: step number, thumbnail, name, then reps/time in grey.
   const renderWorkoutItem = ({ item, index }) => {
-    const itemOpacity = scrollY.interpolate({
-      inputRange: [
-        0,
-        HEADER_SCROLL_DISTANCE + index * 8,
-        HEADER_SCROLL_DISTANCE + index * 8 + 80,
-      ],
-      outputRange: [1, 1, 1],
-      extrapolate: "clamp",
-    });
-
+    const first = index === 0;
+    const last = index === workoutCount - 1;
     return (
       <TouchableOpacity
-        activeOpacity={0.86}
+        activeOpacity={0.7}
         onPress={() => openImagePreview(item?.photo, item?.name)}
+        style={[styles.row, first && styles.rowFirst, last && styles.rowLast]}
       >
-        <Animated.View
-          style={[
-            styles.workoutItem,
-            {
-              opacity: itemOpacity,
-              transform: [{ translateY: listTranslateY }],
-            },
-          ]}
-        >
-          <View style={styles.workoutImageWrapper}>
-            <Image
-              style={styles.workoutImage}
-              source={item?.photo}
-              resizeMode="contain"
-            />
-          </View>
+        <Text style={styles.rowIndex}>{index + 1}</Text>
 
-          <View style={styles.workoutInfo}>
-            <View style={styles.workoutTopRow}>
-              <Text style={styles.workoutName} numberOfLines={1}>
-                {item.name}
+        <View style={styles.rowThumb}>
+          <ExpoImage style={styles.rowImage} source={item?.photo} contentFit="contain" />
+        </View>
+
+        <View style={[styles.rowInfo, !first && styles.rowDivider]}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.rowName} numberOfLines={1}>
+              {item.name}
+            </Text>
+            <View style={styles.rowMeta}>
+              <Ionicons
+                name={item.reps ? "repeat" : "time-outline"}
+                size={moderateScale(13)}
+                color={colors.textLight}
+              />
+              <Text style={styles.rowMetaText}>
+                {item.reps ? `${item.reps} reps` : item.time}
               </Text>
             </View>
-
-            {item.reps ? (
-              <View style={styles.metaRow}>
-                <View style={styles.softChip}>
-                  <Text style={styles.softChipText}>x {item.reps} reps</Text>
-                </View>
-              </View>
-            ) : (
-              <View style={styles.workoutDetails}>
-                <IconWithText
-                  icon={
-                    <Octicons name="clock" size={14} color={colors.primary} />
-                  }
-                  label={item.time}
-                  size={12}
-                  textStyle={styles.detailText}
-                  orientation="horizontal"
-                />
-              </View>
-            )}
           </View>
-
-          <Ionicons
-            name="chevron-forward"
-            size={20}
-            color="#C8CDD6"
-            style={styles.chevron}
-          />
-        </Animated.View>
+          <Ionicons name="chevron-forward" size={moderateScale(16)} color="#C8CDD6" />
+        </View>
       </TouchableOpacity>
     );
   };
 
-  const ListHeader = () => (
+  // An element, not a component defined in render: a new component type on
+  // every render made the list unmount and remount its header each time.
+  // Recovery plans carry a safety note above the list. Most have one gentle
+  // level, so they say "Gentle" instead of a level; Neck Recovery has three
+  // levels and shows its level like other plans.
+  const isRecovery = !!workouts.recovery;
+  const recoveryLevels = isRecovery
+    ? workoutListGlobal.filter((w) => w.recovery && w.bodyPart === workouts.bodyPart).length
+    : 0;
+  const levelLabel = isRecovery && recoveryLevels < 2 ? "Gentle" : workouts.level;
+
+  // Recovery plans: the safety note sits quietly under the last exercise.
+  const listFooter = isRecovery ? (
+    <View style={styles.recoveryNote}>
+      <Ionicons name="medkit-outline" size={15} color="#B45309" />
+      <Text style={styles.recoveryNoteText}>
+        Please take care while performing these exercises. Move slowly and stop
+        if anything hurts. If your doctor or physiotherapist has recommended
+        rest, avoid the stretches.
+      </Text>
+    </View>
+  ) : null;
+
+  const listHeader = (
+    <View>
     <View style={styles.listHeaderCard}>
       <View>
         <Text style={styles.totalWorkoutTitle}>{`Total Workouts`}</Text>
@@ -292,6 +359,7 @@ export default function WorkoutListingScreen({ route }) {
           <Text style={styles.totalRepsText}>{totalReps} total reps</Text>
         ) : null}
       </View>
+    </View>
     </View>
   );
 
@@ -327,7 +395,7 @@ export default function WorkoutListingScreen({ route }) {
               </Text>
 
               <Text style={styles.headerSubtitle} numberOfLines={1}>
-                {workouts.level} • {workoutCount} workouts
+                {levelLabel} • {workoutCount} workouts
               </Text>
             </View>
 
@@ -339,9 +407,17 @@ export default function WorkoutListingScreen({ route }) {
         </SafeAreaView>
       </Animated.View>
 
-      <Animated.View style={[styles.header, { height: headerHeight }]}>
+      <Animated.View
+        style={[
+          styles.header,
+          {
+            height: HEADER_MAX_HEIGHT,
+            transform: [{ translateY: headerTranslateY }],
+          },
+        ]}
+      >
         <Animated.Image
-          source={workouts?.img}
+          source={workouts?.headerImg || workouts?.img}
           style={[
             styles.headerImage,
             {
@@ -356,19 +432,26 @@ export default function WorkoutListingScreen({ route }) {
 
         <View style={styles.headerGradient} />
 
-        <SafeAreaView style={styles.imageOverlay} edges={["top"]}>
-          <StatusBar
-            barStyle="dark-content"
-            backgroundColor={colors.background}
-          />
-          <TouchableOpacity
-            onPress={() => navigation.goBack()}
-            style={styles.imageBackButton}
-            activeOpacity={0.75}
-          >
-            <Ionicons name="arrow-back" size={23} color="#fff" />
-          </TouchableOpacity>
-        </SafeAreaView>
+        <Animated.View
+          style={[
+            styles.imageOverlay,
+            { transform: [{ translateY: overlayTranslateY }] },
+          ]}
+        >
+          <SafeAreaView edges={["top"]}>
+            <StatusBar
+              barStyle={isDark ? "light-content" : "dark-content"}
+              backgroundColor={colors.background}
+            />
+            <TouchableOpacity
+              onPress={() => navigation.goBack()}
+              style={styles.imageBackButton}
+              activeOpacity={0.75}
+            >
+              <Ionicons name="arrow-back" size={23} color="#fff" />
+            </TouchableOpacity>
+          </SafeAreaView>
+        </Animated.View>
 
         <Animated.View
           style={[
@@ -379,13 +462,16 @@ export default function WorkoutListingScreen({ route }) {
             },
           ]}
         >
-          <Text style={styles.overlayTitle} numberOfLines={2}>
-            {workouts.bodyPart}
-          </Text>
+          {/* Recovery posters carry their own title, so the big one is hidden. */}
+          {isRecovery ? null : (
+            <Text style={styles.overlayTitle} numberOfLines={2}>
+              {workouts.bodyPart}
+            </Text>
+          )}
 
           <View style={styles.overlayMeta}>
             <View style={styles.levelBadge}>
-              <Text style={styles.levelBadgeText}>Level: {workouts.level}</Text>
+              <Text style={styles.levelBadgeText}>{workouts.pro || workouts.free ? workouts.difficulty : workouts.custom ? "My workout" : levelLabel === "Gentle" ? levelLabel : `Level: ${workouts.level}`}</Text>
             </View>
 
             <View style={styles.overlayCalories}>
@@ -398,29 +484,27 @@ export default function WorkoutListingScreen({ route }) {
         </Animated.View>
       </Animated.View>
 
-      <FlatList
+      <Animated.FlatList
         data={workouts.workoutList}
         renderItem={renderWorkoutItem}
-        ListHeaderComponent={ListHeader}
+        ListHeaderComponent={listHeader}
+        ListFooterComponent={listFooter}
         keyExtractor={(item, index) => index.toString()}
         contentContainerStyle={[
           styles.listContent,
           { paddingTop: HEADER_MAX_HEIGHT },
         ]}
+        // Native driver: the header follows the scroll on the UI thread.
         onScroll={Animated.event(
           [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-          { useNativeDriver: false },
+          { useNativeDriver: true },
         )}
         scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
       />
 
       <View style={styles.bottomBar}>
-        <Button
-          title={t("start")}
-          style={styles.startButton}
-          onPress={handleStartWorkout}
-        />
+        <StartButton label={t("start")} onStart={handleStartWorkout} />
 
         <View style={styles.bannerContainer}>
           <BannerAd
@@ -430,7 +514,7 @@ export default function WorkoutListingScreen({ route }) {
               requestNonPersonalizedAdsOnly: false,
             }}
             onAdLoaded={() => {
-              console.log("[AdMob] Banner loaded");
+              Logger.log("[AdMob] Banner loaded");
             }}
             onAdFailedToLoad={(error) => {
               console.warn("[AdMob] Banner failed:", error);
@@ -501,14 +585,92 @@ export default function WorkoutListingScreen({ route }) {
           </Animated.View>
         </Animated.View>
       </Modal>
+
+      <ProUnlockSheet
+        session={unlockFor}
+        source="listing"
+        onClose={() => setUnlockFor(null)}
+        onUnlocked={() => handleStartWorkout()}
+      />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  recoveryNote: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: "#FED7AA",
+    borderRadius: 14,
+    padding: 10,
+    marginTop: 14,
+  },
+  recoveryNoteText: {
+    flex: 1,
+    fontFamily: "OpenSans_400Regular",
+    fontSize: moderateScale(11),
+    lineHeight: moderateScale(16),
+    color: "#7C2D12",
+  },
+  // ── Exercise rows (one grouped card) ──
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: colors.card,
+    paddingLeft: moderateScale(12),
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: colors.hairline,
+  },
+  rowFirst: {
+    borderTopWidth: 1,
+    borderTopLeftRadius: moderateScale(18),
+    borderTopRightRadius: moderateScale(18),
+    paddingTop: moderateScale(4),
+  },
+  rowLast: {
+    borderBottomWidth: 1,
+    borderBottomLeftRadius: moderateScale(18),
+    borderBottomRightRadius: moderateScale(18),
+    paddingBottom: moderateScale(4),
+  },
+  rowIndex: {
+    width: moderateScale(18),
+    fontSize: moderateScale(12),
+    fontFamily: "OpenSans_600SemiBold",
+    color: colors.textLight,
+  },
+  rowThumb: {
+    width: moderateScale(52),
+    height: moderateScale(52),
+    borderRadius: moderateScale(12),
+    backgroundColor: colors.screen,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+    marginVertical: moderateScale(8),
+  },
+  rowImage: { width: "92%", height: "92%" },
+  // The divider starts after the thumbnail, like an inset list.
+  rowInfo: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "stretch",
+    marginLeft: moderateScale(12),
+    paddingRight: moderateScale(12),
+  },
+  rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "#E6E9EF" },
+  rowName: { fontSize: moderateScale(14.5), fontFamily: "OpenSans_600SemiBold", color: colors.text },
+  rowMeta: { flexDirection: "row", alignItems: "center", gap: moderateScale(4), marginTop: 2 },
+  rowMetaText: { fontSize: moderateScale(12.5), fontFamily: "OpenSans_400Regular", color: colors.textLight },
+
   container: {
     flex: 1,
-    backgroundColor: "#F7F8FA",
+    backgroundColor: colors.screen,
   },
 
   zoomBadge: {
@@ -537,7 +699,7 @@ const styles = StyleSheet.create({
 
   imagePreviewCard: {
     width: "100%",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     borderRadius: 26,
     padding: 16,
     shadowColor: "#000",
@@ -574,7 +736,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: "#F3F4F6",
+    backgroundColor: colors.screen,
     alignItems: "center",
     justifyContent: "center",
     marginLeft: 12,
@@ -584,7 +746,7 @@ const styles = StyleSheet.create({
     width: "100%",
     height: 360,
     borderRadius: 22,
-    backgroundColor: "#F7F8FA",
+    backgroundColor: colors.screen,
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
@@ -617,7 +779,7 @@ const styles = StyleSheet.create({
     width: moderateScale(44),
     height: moderateScale(44),
     borderRadius: moderateScale(22),
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     alignItems: "center",
     justifyContent: "center",
     elevation: 2,
@@ -643,9 +805,9 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     zIndex: 1000,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     borderBottomWidth: 1,
-    borderBottomColor: "#EEF0F4",
+    borderBottomColor: colors.hairline,
     shadowColor: "#000",
     shadowOpacity: 0.06,
     shadowRadius: 10,
@@ -657,7 +819,7 @@ const styles = StyleSheet.create({
   },
 
   fixedHeaderSafeArea: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
   },
 
   fixedHeaderContent: {
@@ -673,7 +835,7 @@ const styles = StyleSheet.create({
     width: moderateScale(42),
     height: moderateScale(42),
     borderRadius: moderateScale(21),
-    backgroundColor: "#F4F6F8",
+    backgroundColor: colors.screen,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -828,11 +990,11 @@ const styles = StyleSheet.create({
 
   listContent: {
     paddingHorizontal: moderateScale(16),
-    paddingBottom: moderateScale(150),
+    paddingBottom: moderateScale(125),
   },
 
   listHeaderCard: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     marginTop: moderateScale(20),
 
     borderRadius: moderateScale(20),
@@ -854,7 +1016,7 @@ const styles = StyleSheet.create({
 
   totalWorkoutCount: {
     fontSize: moderateScale(22),
-    fontFamily: "OpenSans_800ExtraBold",
+    fontFamily: "OpenSans_700Bold",
     color: colors.text,
   },
 
@@ -888,12 +1050,12 @@ const styles = StyleSheet.create({
   workoutItem: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     marginBottom: moderateScale(12),
     padding: moderateScale(12),
     borderRadius: moderateScale(18),
     borderWidth: 1,
-    borderColor: "#EEF0F4",
+    borderColor: colors.hairline,
     shadowColor: "#000",
     shadowOffset: {
       width: 0,
@@ -908,7 +1070,7 @@ const styles = StyleSheet.create({
     width: moderateScale(76),
     height: moderateScale(76),
     borderRadius: moderateScale(18),
-    backgroundColor: "#F5F7FA",
+    backgroundColor: colors.screen,
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
@@ -996,11 +1158,11 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     paddingTop: moderateScale(10),
     paddingHorizontal: moderateScale(16),
     borderTopWidth: 1,
-    borderTopColor: "#EEF0F4",
+    borderTopColor: colors.hairline,
     shadowColor: "#000",
     shadowOpacity: 0.08,
     shadowRadius: 16,
@@ -1016,6 +1178,11 @@ const styles = StyleSheet.create({
     borderRadius: moderateScale(16),
     marginBottom: moderateScale(8),
   },
+
+
+
+
+
 
   bannerContainer: {
     width: "100%",

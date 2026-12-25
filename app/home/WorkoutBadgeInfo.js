@@ -1,4 +1,4 @@
-import { AntDesign, Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useRef } from "react";
 import {
   Animated,
@@ -178,9 +178,11 @@ export const getTotalPoints = (performedWorkouts = []) =>
 const findTier = (score) =>
   BADGE_TIERS.find((t) => score >= t.min && score <= t.max) ?? BADGE_TIERS[0];
 
-export const getUserBadge = (performedWorkouts = []) => {
-  const score = getTotalPoints(performedWorkouts);
+export const getUserBadge = (performedWorkouts = []) =>
+  getBadgeForScore(getTotalPoints(performedWorkouts));
 
+/** Same badge, from a points total (lets callers sum points in SQL). */
+export const getBadgeForScore = (score = 0) => {
   const tier = findTier(score);
   return {
     title: tier.title,
@@ -189,6 +191,13 @@ export const getUserBadge = (performedWorkouts = []) => {
     score,
   };
 };
+
+/** Points from per-level counts: [{ level, n }] (see getLevelCounts). */
+export const getPointsFromLevelCounts = (rows = []) =>
+  rows.reduce(
+    (total, row) => total + getPointsForLevel(row?.level) * (Number(row?.n) || 0),
+    0,
+  );
 
 export const getNextBadgeProgress = (score = 0) => {
   const currentTier = findTier(score);
@@ -268,7 +277,15 @@ export default function WorkoutBadgeInfo({ userBadge, visible, setVisible }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
+  // Close once: the overlay, the ✕ and "Got it" can all fire during the fade.
+  const closingRef = useRef(false);
+  useEffect(() => {
+    if (visible) closingRef.current = false;
+  }, [visible]);
+
   const closeModal = () => {
+    if (closingRef.current) return;
+    closingRef.current = true;
     Animated.parallel([
       Animated.timing(opacityAnim, {
         toValue: 0,
@@ -383,22 +400,21 @@ export default function WorkoutBadgeInfo({ userBadge, visible, setVisible }) {
 
               {badgeProgress.remainingPoints > 0 ? (
                 <Text style={styles.remainingText}>
-                  Complete more workouts to earn {badgeProgress.remainingPoints}{" "}
-                  more point{badgeProgress.remainingPoints > 1 ? "s" : ""} and
-                  unlock {badgeProgress.nextTitle}.
+                  {badgeProgress.remainingPoints} pts to {badgeProgress.nextTitle}
                 </Text>
               ) : (
-                <Text style={styles.remainingText}>
-                  You reached the highest badge level. Keep going to maintain
-                  your streak!
-                </Text>
+                <Text style={styles.remainingText}>Highest badge reached 🏆</Text>
               )}
             </View>
 
             <Text style={styles.sectionTitle}>Badge levels</Text>
 
-            {BADGE_LEVELS.map((item) => {
+            {/* A compact ladder: only the current level keeps its description;
+                levels still ahead are dimmed with a lock. */}
+            {BADGE_LEVELS.map((item, idx) => {
               const isCurrent = userBadge?.title === item.title;
+              const currentIdx = BADGE_LEVELS.findIndex((b) => b.title === userBadge?.title);
+              const locked = currentIdx >= 0 && idx > currentIdx;
 
               return (
                 <View
@@ -406,6 +422,7 @@ export default function WorkoutBadgeInfo({ userBadge, visible, setVisible }) {
                   style={[
                     styles.levelCard,
                     isCurrent && styles.activeLevelCard,
+                    locked && { opacity: 0.55 },
                   ]}
                 >
                   <View style={styles.levelEmojiWrap}>
@@ -427,39 +444,28 @@ export default function WorkoutBadgeInfo({ userBadge, visible, setVisible }) {
                       {item.subtitle} • {item.range}
                     </Text>
 
-                    <Text style={styles.levelDescription}>
-                      {item.description}
-                    </Text>
+                    {isCurrent ? (
+                      <Text style={styles.levelDescription}>{item.description}</Text>
+                    ) : null}
                   </View>
+                  {locked ? (
+                    <Ionicons name="lock-closed" size={14} color={colors.textLight} />
+                  ) : null}
                 </View>
               );
             })}
 
             <Text style={styles.sectionTitle}>How points work</Text>
 
-            <View style={styles.infoBox}>
-              <Text style={styles.infoText}>
-                Every completed workout gives points based on its difficulty
-                level. Harder workouts earn more points — push your level up to
-                unlock badges faster.
-              </Text>
+            {/* Harder levels earn more: one line of chips instead of paragraphs. */}
+            <View style={styles.pointsRow}>
+              {LEVEL_WEIGHTS.map((item) => (
+                <View key={item.level} style={styles.pointsChip}>
+                  <Text style={styles.pointsChipLevel}>{item.level}</Text>
+                  <Text style={styles.pointsChipValue}>+{item.points}</Text>
+                </View>
+              ))}
             </View>
-
-            {LEVEL_WEIGHTS.map((item) => (
-              <View key={item.level} style={styles.weightRow}>
-                <View style={styles.weightIcon}>
-                  <AntDesign name="star" size={15} color={colors.primary} />
-                </View>
-
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.weightTitle}>
-                    {item.level} = {item.points} point
-                    {item.points > 1 ? "s" : ""}
-                  </Text>
-                  <Text style={styles.weightDesc}>{item.description}</Text>
-                </View>
-              </View>
-            ))}
 
             <TouchableOpacity
               activeOpacity={0.9}
@@ -476,6 +482,18 @@ export default function WorkoutBadgeInfo({ userBadge, visible, setVisible }) {
 }
 
 const styles = StyleSheet.create({
+  pointsRow: { flexDirection: "row", gap: 8, marginBottom: 14 },
+  pointsChip: {
+    flex: 1,
+    alignItems: "center",
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: "#FFE0D3",
+  },
+  pointsChipLevel: { fontFamily: "OpenSans_500Medium", fontSize: 11.5, color: colors.textMuted },
+  pointsChipValue: { fontFamily: "OpenSans_700Bold", fontSize: 16, color: "#FF6B35", marginTop: 1 },
   overlay: {
     flex: 1,
     backgroundColor: "rgba(15, 23, 42, 0.55)",
@@ -487,7 +505,7 @@ const styles = StyleSheet.create({
   modalCard: {
     width: "100%",
     maxHeight: "84%",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     borderRadius: 26,
     padding: 18,
     shadowColor: "#000",
@@ -511,12 +529,12 @@ const styles = StyleSheet.create({
   badgeContainer: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#F8FAFC",
+    backgroundColor: colors.screen,
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: colors.hairline,
     flex: 1,
   },
 
@@ -553,7 +571,7 @@ const styles = StyleSheet.create({
   badgeSubtitle: {
     fontFamily: "OpenSans_400Regular",
     fontSize: 12,
-    color: "#64748B",
+    color: colors.textMuted,
     marginTop: 2,
   },
 
@@ -563,7 +581,7 @@ const styles = StyleSheet.create({
 
   miniProgressTrack: {
     height: 6,
-    backgroundColor: "#E2E8F0",
+    backgroundColor: colors.track,
     borderRadius: 10,
     overflow: "hidden",
   },
@@ -577,7 +595,7 @@ const styles = StyleSheet.create({
   miniProgressText: {
     fontFamily: "OpenSans_500Medium",
     fontSize: 10,
-    color: "#64748B",
+    color: colors.textMuted,
     marginTop: 4,
   },
 
@@ -597,7 +615,7 @@ const styles = StyleSheet.create({
   modalSubtitle: {
     fontFamily: "OpenSans_400Regular",
     fontSize: 13,
-    color: "#64748B",
+    color: colors.textMuted,
     lineHeight: 19,
     marginTop: 5,
     maxWidth: 280,
@@ -648,12 +666,12 @@ const styles = StyleSheet.create({
   },
 
   progressCard: {
-    backgroundColor: "#F8FAFC",
+    backgroundColor: colors.screen,
     borderRadius: 18,
     padding: 14,
     marginBottom: 18,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: colors.hairline,
   },
 
   progressHeader: {
@@ -672,7 +690,7 @@ const styles = StyleSheet.create({
   progressSubtitle: {
     fontFamily: "OpenSans_500Medium",
     fontSize: 12,
-    color: "#64748B",
+    color: colors.textMuted,
     marginTop: 3,
   },
 
@@ -692,7 +710,7 @@ const styles = StyleSheet.create({
 
   progressTrack: {
     height: 10,
-    backgroundColor: "#E2E8F0",
+    backgroundColor: colors.track,
     borderRadius: 20,
     overflow: "hidden",
   },
@@ -706,7 +724,7 @@ const styles = StyleSheet.create({
   remainingText: {
     fontFamily: "OpenSans_400Regular",
     fontSize: 12,
-    color: "#475569",
+    color: colors.textMuted,
     lineHeight: 18,
     marginTop: 10,
   },
@@ -720,7 +738,7 @@ const styles = StyleSheet.create({
   },
 
   infoBox: {
-    backgroundColor: "#F8FAFC",
+    backgroundColor: colors.screen,
     borderRadius: 14,
     padding: 12,
     marginBottom: 12,
@@ -729,16 +747,16 @@ const styles = StyleSheet.create({
   infoText: {
     fontFamily: "OpenSans_400Regular",
     fontSize: 13,
-    color: "#475569",
+    color: colors.textMuted,
     lineHeight: 20,
   },
 
   weightRow: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: colors.hairline,
     borderRadius: 14,
     padding: 12,
     marginBottom: 10,
@@ -763,18 +781,18 @@ const styles = StyleSheet.create({
   weightDesc: {
     fontFamily: "OpenSans_400Regular",
     fontSize: 11,
-    color: "#64748B",
+    color: colors.textMuted,
     marginTop: 2,
   },
 
   levelCard: {
     flexDirection: "row",
-    backgroundColor: "#F8FAFC",
+    backgroundColor: colors.screen,
     borderRadius: 16,
     padding: 12,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: colors.hairline,
   },
 
   activeLevelCard: {
@@ -786,7 +804,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     alignItems: "center",
     justifyContent: "center",
     marginEnd: 12,
@@ -818,7 +836,7 @@ const styles = StyleSheet.create({
   levelDescription: {
     fontFamily: "OpenSans_400Regular",
     fontSize: 11,
-    color: "#64748B",
+    color: colors.textMuted,
     lineHeight: 16,
     marginTop: 4,
   },

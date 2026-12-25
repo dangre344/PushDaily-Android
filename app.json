@@ -12,7 +12,10 @@
       "dev": true
     },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "We use the camera to detect your push-up form and count reps in real time."
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -28,7 +31,8 @@
       "permissions": [
         "com.google.android.gms.permission.AD_ID",
         "android.permission.INTERNET",
-        "android.permission.VIBRATE"
+        "android.permission.VIBRATE",
+        "android.permission.CAMERA"
       ]
     },
     "web": {
@@ -38,6 +42,7 @@
     },
     "plugins": [
       "expo-router",
+      "./plugins/withOptionalScreenFeatures",
       [
         "expo-splash-screen",
         {
@@ -45,6 +50,12 @@
           "imageWidth": 200,
           "resizeMode": "contain",
           "backgroundColor": "#ffffff"
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "We use the camera to detect your push-up form and count reps in real time."
         }
       ],
       [
@@ -57,7 +68,13 @@
       [
         "expo-notifications",
         {
-          "color": "#FF6B35"
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#FF6B35",
+          "sounds": [
+            "./assets/sounds/jack_ping.wav",
+            "./assets/sounds/jack_cheer.wav",
+            "./assets/sounds/jack_drop.wav"
+          ]
         }
       ],
       "expo-sqlite",
@@ -71,12 +88,19 @@
           },
           "android": {
             "enableMinifyInReleaseBuilds": true,
-            "enableShrinkResourcesInReleaseBuilds": false
+            "enableShrinkResourcesInReleaseBuilds": false,
+            "buildArchs": ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"],
+            "extraMavenRepos": ["$rootDir/../node_modules/@notifee/react-native/android/libs"]
           }
         }
       ],
       "@react-native-firebase/crashlytics",
-      "./plugins/withProguardRules"
+      "./plugins/withProguardRules",
+      "./plugins/withWidget",
+      [
+        "react-native-share",
+        {}
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

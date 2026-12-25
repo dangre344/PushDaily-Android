@@ -1,4 +1,4 @@
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { nativeApplicationVersion } from "expo-application";
 import {
   Modal,
@@ -9,7 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { BannerAd, BannerAdSize } from "react-native-google-mobile-ads";
+import { BannerAd, BannerAdSize } from "../../../ads/ProBannerAd";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { AD_UNIT_IDS } from "../../../ads/Admobmanager";
 import { colors } from "../../../constants/colors";
@@ -160,7 +160,7 @@ export const AboutModal = ({
               requestNonPersonalizedAdsOnly: false,
             }}
             onAdLoaded={() => {
-              console.log("[AdMob] Banner loaded");
+              Logger.log("[AdMob] Banner loaded");
             }}
             onAdFailedToLoad={(error) => {
               console.warn("[AdMob] Banner failed:", error);

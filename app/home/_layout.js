@@ -9,15 +9,38 @@ import {
   View,
 } from "react-native";
 
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
-import { useEffect, useRef } from "react";
-import { colors } from "../../constants/colors.js";
+import { useEffect, useRef, useState } from "react";
+import {
+  markNavigationGone,
+  markNavigationReady,
+} from "../../constants/jackNotifications";
+import OfferNudge from "../../components/pro/OfferNudge.js";
+import ProOfferDialog from "../../components/pro/ProOfferDialog.js";
+import TabTourOverlay, {
+  hasSeenTabTour,
+} from "../../components/ui/TabTourOverlay.js";
+import { runAfterStartup } from "../../constants/afterStartup.js";
+import { colors, isDark } from "../../constants/colors.js";
 import { trackScreen } from "../../constants/mixpanel.js";
+import { syncPeriodReminders } from "../../constants/periodReminders.js";
+import { scheduleQuizReminder } from "../../constants/quizNotifications.js";
+import { upgradeWaterRemindersIfNeeded } from "../../constants/waterReminder.js";
+import { upgradeWorkoutRemindersIfNeeded } from "../../constants/workoutReminders.js";
+import { useUser } from "../../constants/UserContext.js";
+import { initPurchases } from "../../constants/pro";
+import { syncWaitlist } from "../../constants/proWaitlist";
+import { rememberWorkoutTime, syncProgramReminders } from "../../constants/programReminders";
+import { syncCoachReminders } from "../../constants/coachReminders";
+import TodayPlanPopup from "../../components/pro/TodayPlanPopup";
+import { RecapPopup } from "../../components/recap/RecapEntry";
+import { registerTabNavigation } from "../../constants/tabNavigation.js";
 import { scaling } from "../../constants/useScaling";
+import DiscoverScreen from "../discover/DiscoverScreen.js";
+import EventHub from "../event/EventHub.js";
 import ProfileScreen from "../profile/ProfileScreen.js";
 import ProgressScreen from "../progress/ProgressScreen.js";
-import StatsScreen from "../stats/_layout.js";
 import WorkoutScreen from "../workouts/workoutscreen.js";
 
 const { scaleHeight, scaleWidth, moderateScale } = scaling();
@@ -26,14 +49,16 @@ const Tab = createBottomTabNavigator();
 const ms = (n) => scaling().moderateScale(n);
 const { width } = Dimensions.get("window");
 
+// Five tabs, Workouts in the centre. Quiz lives inside Event; Attendance is
+// now Report.
 const TABS = [
-  { name: "Workout", icon: "barbell-outline", activeIcon: "barbell" },
-  {
-    name: "Attendance",
-    icon: "stats-chart-outline",
-    activeIcon: "stats-chart",
-  },
-  { name: "Stats", icon: "accessibility", activeIcon: "accessibility" },
+  { name: "Report", icon: "stats-chart-outline", activeIcon: "stats-chart" },
+
+  { name: "Discover", icon: "compass-outline", activeIcon: "compass" },
+
+  { name: "Workouts", icon: "barbell-outline", activeIcon: "barbell" },
+
+  { name: "Event", icon: "trophy-outline", activeIcon: "trophy" },
   { name: "Profile", icon: "person-outline", activeIcon: "person" },
 ];
 
@@ -47,22 +72,9 @@ const TabButton = ({ tab, isFocused, onPress }) => {
 
   useEffect(() => {
     if (isFocused) {
-      // Pop + rise animation on focus
+      // Rise on focus — one light motion (the old two-step pop was dropped).
+      scaleAnim.setValue(1);
       Animated.parallel([
-        Animated.sequence([
-          Animated.spring(scaleAnim, {
-            toValue: 1.25,
-            tension: 80,
-            friction: 5,
-            useNativeDriver: true,
-          }),
-          Animated.spring(scaleAnim, {
-            toValue: 1,
-            tension: 80,
-            friction: 6,
-            useNativeDriver: true,
-          }),
-        ]),
         Animated.spring(translateAnim, {
           toValue: -6,
           tension: 70,
@@ -140,10 +152,13 @@ const TabButton = ({ tab, isFocused, onPress }) => {
 
       {/* Label slides up and fades in when active */}
       <Animated.Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.8}
         style={[
           tabStyles.label,
           {
-            color: isFocused ? colors.primary : colors.muted, // ✅ FIX
+            color: isFocused ? colors.primary : colors.muted,
             opacity: labelOpacity,
             transform: [{ translateY: labelTranslate }],
           },
@@ -159,6 +174,9 @@ const TabButton = ({ tab, isFocused, onPress }) => {
 const CustomTabBar = ({ state, navigation }) => {
   const slideAnim = useRef(new Animated.Value(60)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
+
+  // Expose the tab navigation so notification taps can jump to a tab.
+  registerTabNavigation(navigation);
 
   // Entrance animation on mount
   useEffect(() => {
@@ -208,23 +226,103 @@ const CustomTabBar = ({ state, navigation }) => {
 // MAIN LAYOUT
 // ═════════════════════════════════════════════════════════════════════════════
 export default function AppLayout() {
+  const [showTour, setShowTour] = useState(false);
+  const [tab, setTab] = useState("Workouts");
+  const { user } = useUser();
+
+  // A notification tap that launched the app waits until this screen exists
+  // (navigating earlier closes the app). Release it now.
+  useEffect(() => {
+    markNavigationReady();
+    return markNavigationGone;
+  }, []);
+
+  // Period reminders go to everyone; the gender only picks the wording ("your"
+  // for women, "her" for anyone tracking a partner). Re-synced on every launch
+  // and whenever the gender is edited, so the wording follows the profile.
+  // Never prompts for permission here; that's an explicit tap in Periods.
+  // Waits until the home screen has drawn — it's notification scheduling the
+  // first frame doesn't need.
+  useEffect(() => {
+    if (!user) return;
+    return runAfterStartup(() => syncPeriodReminders({ gender: user.gender }), 2500);
+  }, [user?.gender]);
+
+  // Reminders scheduled by an older version (plain text, system sound) are
+  // rebuilt once with Jack's copy, picture and tunes. Each is a no-op when
+  // already current or when notifications aren't allowed — never prompts.
+  useEffect(() => {
+    if (!user) return;
+    return runAfterStartup(async () => {
+      await upgradeWorkoutRemindersIfNeeded(user);
+      await upgradeWaterRemindersIfNeeded(user.name);
+      await scheduleQuizReminder();
+    }, 3000);
+  }, [user?._id]);
+
+  // Push Daily Pro: tie purchases to this user and refresh the entitlement
+  // (cached on the phone, so Pro also works offline). No-op without a key.
+  useEffect(() => {
+    if (!user?._id) return;
+    return runAfterStartup(() => {
+      initPurchases();
+      syncWaitlist(); // a pre-registration that couldn't upload earlier
+      rememberWorkoutTime(user); // for the pre-workout fuel reminder
+      syncCoachReminders(user); // water / walk / snack nudges, capped (coachReminders.js)
+      syncProgramReminders(); // the next 7 days of program nudges
+    }, 1500);
+  }, [user?._id]);
+
+  // First app open only: walk the user through the tabs. Delayed slightly so
+  // it doesn't collide with the tab bar's own entrance animation.
+  useEffect(() => {
+    let active = true;
+    const t = setTimeout(async () => {
+      try {
+        const seen = await hasSeenTabTour();
+        if (!seen && active) setShowTour(true);
+      } catch {}
+    }, 1200);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
+  }, []);
+
   return (
     <SafeAreaView style={layoutStyles.container}>
-      <StatusBar barStyle="light-content" backgroundColor={colors.background} />
+      <StatusBar barStyle={isDark ? "light-content" : "dark-content"} backgroundColor={colors.background} />
       <Tab.Navigator
+        initialRouteName="Workouts" // 👈 Added: set Workouts as default tab
         tabBar={(props) => <CustomTabBar {...props} />}
         screenOptions={{ headerShown: false }}
         screenListeners={({ route }) => ({
           // Bottom-tab switches keep the same /home pathname, so track them here.
           // Gated by the Remote Config flag inside trackScreen().
-          focus: () => trackScreen(route.name),
+          focus: () => {
+            setTab(route.name);
+            trackScreen(route.name);
+          },
         })}
       >
-        <Tab.Screen name="Workout" component={WorkoutScreen} />
-        <Tab.Screen name="Attendance" component={ProgressScreen} />
-        <Tab.Screen name="Stats" component={StatsScreen} />
+        <Tab.Screen name="Report" component={ProgressScreen} />
+
+        <Tab.Screen name="Discover" component={DiscoverScreen} />
+
+        <Tab.Screen name="Workouts" component={WorkoutScreen} />
+
+        <Tab.Screen name="Event" component={EventHub} />
         <Tab.Screen name="Profile" component={ProfileScreen} />
       </Tab.Navigator>
+
+      <TabTourOverlay visible={showTour} onDone={() => setShowTour(false)} />
+      {/* Pro launch offer for free users; waits for the tab tour. */}
+      <ProOfferDialog blocked={showTour} />
+      {/* Rare reminder of a live yearly offer, above the tab bar. */}
+      <OfferNudge tab={tab} blocked={showTour} />
+      <TodayPlanPopup blocked={showTour} />
+      {/* Year recap, once; dates in constants/recap.js. */}
+      <RecapPopup blocked={showTour} />
     </SafeAreaView>
   );
 }
@@ -236,7 +334,7 @@ const tabStyles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: colors.white,
+    backgroundColor: colors.card,
     borderTopWidth: 1,
     borderTopColor: colors.border,
     borderTopLeftRadius: ms(24),
@@ -261,7 +359,7 @@ const tabStyles = StyleSheet.create({
   inner: {
     flexDirection: "row",
     paddingTop: ms(8),
-    paddingHorizontal: ms(8),
+    paddingHorizontal: ms(4),
   },
   btn: {
     flex: 1,
@@ -271,7 +369,7 @@ const tabStyles = StyleSheet.create({
     minHeight: ms(52),
   },
   iconWrap: {
-    width: ms(46),
+    width: ms(42),
     height: ms(36),
     alignItems: "center",
     justifyContent: "center",
@@ -279,7 +377,7 @@ const tabStyles = StyleSheet.create({
   },
   activePill: {
     position: "absolute",
-    width: ms(46),
+    width: ms(42),
     height: ms(36),
     borderRadius: ms(12),
     backgroundColor: colors.primary + "20",

@@ -1,250 +1,282 @@
 import { Logger } from "@/constants/Logger";
-import { Entypo, Ionicons, Octicons } from "@expo/vector-icons";
-import { LinearGradient } from "expo-linear-gradient";
+import { useIsFocused } from "@react-navigation/native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Animated,
-  Dimensions,
   FlatList,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from "react-native";
 
+import Ionicons from "@expo/vector-icons/Ionicons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Image } from "expo-image";
-import { FemaleIcon, ManIconSVG } from "../../assets/AllSvgs";
-import CircularImage from "../../components/ui/CircularImage";
-import { colors } from "../../constants/colors";
+import { maybeAskForReview } from "../../constants/appReview";
+import { bubbleScrollFade } from "../../constants/bubbleMessage";
+import { colors, isDark } from "../../constants/colors";
+import { bodyParts, workoutListGlobal } from "../../constants/Constants";
+import { tapHaptic } from "../../constants/haptics";
 import {
-  bodyParts,
-  DAY_LABELS,
-  useWeeklyWorkouts,
-  workoutListGlobal,
-} from "../../constants/Constants";
+  badgeForSnapshot,
+  getHomeSnapshot,
+  peekHomeSnapshot,
+  readHomeSnapshot,
+} from "../../constants/homeSnapshot";
+import { registerLevelPicker } from "../../constants/levelPicker";
+import {
+  getQuickStartOrder,
+  sortByQuickStartOrder,
+  trendingQuickStart,
+} from "../../constants/quickStartOrder";
 import { useUser } from "../../constants/UserContext";
 import { scaling } from "../../constants/useScaling";
-import { getShortBodyPartName } from "../../constants/utils";
 import {
-  getAllWorkouts,
-  getProfileStats,
-  getWorkoutsForCurrentWeek,
-  initDB,
-} from "../../offlinedb/workoutdb";
+  markWaterPromptDismissed,
+  markWaterPromptShown,
+  pickWellnessPrompt,
+} from "../../constants/waterReminder";
 import BadgeLevelUpModal from "../home/BadgeLevelUpModal";
+import { onProChange } from "../../constants/pro";
+import { hasAccess, isProPlan } from "../../constants/proAccess";
+
 import WorkoutBadgeInfo, {
   BADGE_DETAILS,
   BADGE_ORDER,
-  getUserBadge,
 } from "../home/WorkoutBadgeInfo";
-import HIITCard from "./Componenets/HIITCard";
+import BodyPartGrid from "./Componenets/BodyPartGrid";
+import HIITCard, {
+  HIIT_CARD_GAP,
+  HIIT_CARD_WIDTH,
+} from "./Componenets/HIITCard";
+import ScanButton from "./Componenets/ScanButton";
+import { FOOD_SCAN_ENABLED } from "../../constants/features";
+import TodayCard from "./Componenets/TodayCard";
+import { claimStartupSlot } from "../../constants/proOffer";
+import WaterPromptModal from "./Componenets/WaterPromptModal";
 import WorkoutLevelModal from "./Componenets/WorkoutLevelModal";
+import ActivePlans from "../../components/program/ActivePlans";
+import { RecapCard } from "../../components/recap/RecapEntry";
 
-const { width } = Dimensions.get("window");
-const { scaleHeight, scaleWidth, moderateScale } = scaling();
+// Quick starts: just these four (Pregnancy and Kegel only for adults, see
+// constants/quickStartOrder.js). Everything else lives in Discover.
+const QUICK_STARTS = new Set(["HIIT", "Glutes", "Pregnancy", "Kegel Stamina"]);
+
+const { scaleHeight, moderateScale: ms } = scaling();
+
+// Shown in the same order people tend to think about training.
+const BODY_PART_ORDER = ["Chest", "Abs", "Legs", "Arms", "Shoulder", "Back"];
+const orderedBodyParts = [...bodyParts].sort(
+  (a, b) =>
+    BODY_PART_ORDER.indexOf(a.bodyPart) - BODY_PART_ORDER.indexOf(b.bodyPart),
+);
+
+const greetingKey = () => {
+  const h = new Date().getHours();
+  if (h < 12) return "goodMorning";
+  if (h < 17) return "goodAfternoon";
+  return "goodEvening";
+};
+
+// Type scale for this screen: the name is the only ExtraBold text; section
+// titles are Bold, card titles SemiBold, supporting copy Regular.
+function SectionHeader({ title, subtitle, icon, style }) {
+  return (
+    <View style={[styles.section, style]}>
+      <View style={styles.sectionRow}>
+        {icon ? (
+          <View style={styles.sectionIcon}>
+            <Ionicons name={icon} size={ms(13)} color={colors.primary} />
+          </View>
+        ) : null}
+        <Text style={styles.sectionTitle}>{title}</Text>
+      </View>
+      {subtitle ? <Text style={styles.sectionSub}>{subtitle}</Text> : null}
+    </View>
+  );
+}
+
+const EMPTY = [];
+const hiitKey = (item, index) => `hiit-${item.key || item.id || index}`;
 
 export default function WorkoutScreen() {
   const { t } = useTranslation();
   const { user } = useUser();
   const router = useRouter();
 
-  const fadeAnim = useRef(new Animated.Value(0)).current;
-  const slideAnim = useRef(new Animated.Value(22)).current;
-  const scaleAnim = useRef(new Animated.Value(0.96)).current;
-
   const [openModal, setOpenModal] = useState(false);
-  const [openBadgeModal, setOpenBadgeModal] = useState(false);
   const [badgeLevelUpVisible, setBadgeLevelUpVisible] = useState(false);
+  const [badgeInfoVisible, setBadgeInfoVisible] = useState(false);
+  const [waterPromptVisible, setWaterPromptVisible] = useState(false);
+  const [promptTab, setPromptTab] = useState("water");
 
   const [badgeUpgradeData, setBadgeUpgradeData] = useState({
     oldBadge: null,
     newBadge: null,
   });
   const [selectedBodyPart, setSelectedBodyPart] = useState(null);
-  const [allWorkouts, setAllHistoryWorkouts] = useState([]);
-  const [weekWorkouts, setWeekWorkouts] = useState([]);
+  // Workouts data for this screen — see constants/homeSnapshot.js. Starts from
+  // whatever is already in memory, so coming back to the tab paints at once.
+  const [home, setHome] = useState(peekHomeSnapshot);
 
-  const [stats, setStats] = useState({
-    totalWorkouts: 0,
-    totalCalories: 0,
-    activeDays: 0,
-  });
-
-  const loadData = async () => {
-    try {
-      await initDB();
-
-      const [week, data] = await Promise.all([
-        getWorkoutsForCurrentWeek(),
-        getProfileStats(),
-      ]);
-
-      Logger.log("Profile stats--->", data);
-      Logger.log("Current week workouts--->", week);
-
-      setStats(data);
-      setWeekWorkouts(week);
-    } catch (error) {
-      Logger.log("Error loading screen data:", error);
-    }
-  };
-
-  useFocusEffect(
-    useCallback(() => {
-      loadData();
-
-      Animated.parallel([
-        Animated.timing(fadeAnim, {
-          toValue: 1,
-          duration: 450,
-          useNativeDriver: true,
-        }),
-        Animated.timing(slideAnim, {
-          toValue: 0,
-          duration: 450,
-          useNativeDriver: true,
-        }),
-        Animated.spring(scaleAnim, {
-          toValue: 1,
-          friction: 7,
-          tension: 70,
-          useNativeDriver: true,
-        }),
-      ]).start();
-    }, []),
-  );
-
+  // On focus: reuses the snapshot unless a workout was saved or the day
+  // changed — then it runs a few small queries instead of reading every row.
   useFocusEffect(
     useCallback(() => {
       let isActive = true;
-
-      const setup = async () => {
-        await initDB();
-
-        const allWorkoutsData = await getAllWorkouts();
-
-        Logger.log("All workouts after insertion--->", allWorkoutsData);
-
-        if (isActive) {
-          setAllHistoryWorkouts(allWorkoutsData);
-        }
-      };
-
-      setup();
-
+      (async () => {
+        // Last known numbers first (instant after a relaunch)...
+        const cached = await readHomeSnapshot();
+        if (isActive && cached) setHome((cur) => cur || cached);
+        // ...then the up-to-date ones, only if something changed.
+        const { snapshot, changed } = await getHomeSnapshot();
+        if (!isActive || !snapshot) return;
+        setHome(snapshot);
+        // Play Store review nudge — only worth checking when the count moved.
+        if (changed) maybeAskForReview(snapshot.total);
+      })();
       return () => {
         isActive = false;
       };
     }, []),
   );
 
-  const { weeklyWorkouts, attendedDays } = useWeeklyWorkouts(weekWorkouts);
+  const isFemaleRef = useRef(false);
+  isFemaleRef.current = user?.gender === "Female";
 
-  const weeklyProgress =
-    weeklyWorkouts.length > 0 ? attendedDays / weeklyWorkouts.length : 0;
-
-  const weeklyProgressPercent = Math.round(weeklyProgress * 100);
-
-  const { hiitWorkouts } = useMemo(() => {
-    const targetMuscles = ["Upper Body", "Full Body", "Lower Body"];
-    const hiitSet = new Set();
-
-    const result = {
-      hiitWorkouts: [],
+  // Occasionally nudge the user to set up water reminders (and, for women,
+  // period tracking). Gating lives in
+  // waterReminder.js (never right after sign-in, has a cooldown, only sometimes).
+  // Delayed so it doesn't collide with the startup interstitial / badge modal.
+  useEffect(() => {
+    let active = true;
+    const t = setTimeout(async () => {
+      try {
+        // Read at fire time: the user profile may load after mount.
+        const which = await pickWellnessPrompt({
+          includePeriods: isFemaleRef.current,
+        });
+        // One start-up prompt per launch (the Pro offer waits its turn).
+        if (which && active && claimStartupSlot()) {
+          setPromptTab(which);
+          setWaterPromptVisible(true);
+          markWaterPromptShown();
+        }
+      } catch {}
+    }, 1800);
+    return () => {
+      active = false;
+      clearTimeout(t);
     };
-
-    workoutListGlobal.forEach((item) => {
-      if (item.level !== "Beginner") return;
-
-      let hiitCategory = null;
-
-      if (item.bodyPart === "HIIT") {
-        hiitCategory = "HIIT";
-      } else if (targetMuscles.includes(item.bodyPart)) {
-        hiitCategory = item.bodyPart;
-      } else if (item.bodyPart === "Glutes") {
-        hiitCategory = "Glutes";
-      } else if (item.bodyPart === "Posture Correction") {
-        hiitCategory = "Posture Correction";
-      }
-
-      if (hiitCategory && !hiitSet.has(hiitCategory)) {
-        hiitSet.add(hiitCategory);
-        result.hiitWorkouts.push(item);
-      }
-    });
-
-    return result;
   }, []);
 
-  const openWorkoutLevelModal = (item) => {
+  // Quick starts order, worked out once when the profile was submitted; the
+  // read is cached after the first time.
+  const [quickStartOrder, setQuickStartOrder] = useState(null);
+  useFocusEffect(
+    useCallback(() => {
+      if (!user) return;
+      let active = true;
+      getQuickStartOrder(user).then((order) => {
+        if (active && order) setQuickStartOrder(order);
+      });
+      return () => {
+        active = false;
+      };
+    }, [user]),
+  );
+
+  // One Beginner plan per quick-start category (the level picker offers the rest).
+  const hiitWorkoutsDefault = useMemo(() => {
+    const seen = new Set();
+    return workoutListGlobal.filter((item) => {
+      if (item.level !== "Beginner" || !QUICK_STARTS.has(item.bodyPart) || seen.has(item.bodyPart)) return false;
+      seen.add(item.bodyPart);
+      return true;
+    });
+  }, []);
+
+  // Recover from Injury: one card per area. Most areas have one gentle plan
+  // and open straight away; an area with several levels (Neck Recovery)
+  // opens the level picker first.
+  const recoveryWorkouts = useMemo(() => {
+    const seen = new Set();
+    const list = workoutListGlobal.filter((item) => {
+      if (!item.recovery || seen.has(item.bodyPart)) return false;
+      seen.add(item.bodyPart);
+      return true;
+    });
+    // Neck goes second (after Back); the rest keep their order.
+    const neck = list.findIndex((i) => i.bodyPart === "Neck Recovery");
+    if (neck > 1) list.splice(1, 0, ...list.splice(neck, 1));
+    return list;
+  }, []);
+  const openRecovery = useCallback(
+    (item) => {
+      tapHaptic();
+      const levels = workoutListGlobal.filter(
+        (w) => w.recovery && w.bodyPart === item.bodyPart,
+      ).length;
+      if (levels > 1) {
+        setSelectedBodyPart(item);
+        setOpenModal(true);
+        return;
+      }
+      router.push({
+        pathname: "/workouts/workoutlisting",
+        params: {
+          selectedBodyPart: JSON.stringify({
+            id: item.id,
+            name: item.bodyPart,
+            level: item.level,
+          }),
+        },
+      });
+    },
+    [router],
+  );
+  const renderRecoveryCard = useCallback(
+    ({ item }) => <HIITCard item={item} onClick={openRecovery} />,
+    [openRecovery],
+  );
+
+  const hiitWorkouts = useMemo(() => {
+    return sortByQuickStartOrder(hiitWorkoutsDefault, quickStartOrder);
+  }, [hiitWorkoutsDefault, quickStartOrder]);
+
+  // Pro quick start (Kegel) opens like the others; the videos (or Pro) are
+  // asked for on the workout screen's Start button, where they're used at once.
+  const [proTick, setProTick] = useState(0);
+  useEffect(() => onProChange(() => setProTick((t) => t + 1)), []);
+
+  const openWorkoutLevelModal = useCallback((item) => {
     setSelectedBodyPart(item);
     setOpenModal(true);
-  };
+  }, []);
 
-  const renderGenderIcon = () => {
-    if (user?.gender === "Male") {
-      return (
-        <ManIconSVG
-          width={scaleWidth(42)}
-          height={scaleHeight(42)}
-          color={colors.primary}
-        />
-      );
-    }
+  // Let other screens (Stats empty state) open this picker after navigating
+  // here — they unmount before they could route to it themselves.
+  useEffect(
+    () => registerLevelPicker(openWorkoutLevelModal),
+    [openWorkoutLevelModal],
+  );
 
-    return (
-      <FemaleIcon
-        width={scaleWidth(42)}
-        height={scaleHeight(42)}
-        color={colors.primary}
-      />
-    );
-  };
+  // Badge from the points total (summed in SQL), not by walking every row.
+  const points = home?.points ?? 0;
+  const userBadge = useMemo(() => badgeForSnapshot({ points }), [points]);
+  const homeLoaded = !!home;
 
-  const renderWeeklyIcon = (item) => {
-    if (item.isWorkout === true) {
-      return (
-        <View style={[styles.weekIconCircle, styles.weekDoneCircle]}>
-          <Octicons name="check" size={14} color="#FFFFFF" />
-        </View>
-      );
-    }
-
-    if (item.isWorkout === false) {
-      return (
-        <View style={[styles.weekIconCircle, styles.weekMissedCircle]}>
-          <Entypo name="cross" size={15} color="#FFFFFF" />
-        </View>
-      );
-    }
-
-    return (
-      <View style={[styles.weekIconCircle, styles.weekPendingCircle]}>
-        <Entypo name="circle" size={12} color={colors.textLight} />
-      </View>
-    );
-  };
-
-  const performedWorkouts = allWorkouts || [];
-  const userBadge = getUserBadge(performedWorkouts);
+  const isScreenFocused = useIsFocused();
 
   const checkBadgeUpgrade = async () => {
-    if (!userBadge?.title) return;
+    // Wait for real data: the 0-point placeholder must never be saved as the
+    // "last badge", or the real one would then look like a level-up.
+    if (!home || !userBadge?.title) return;
 
     const savedBadgeTitle = await AsyncStorage.getItem("lastUserBadgeTitle");
-
-    // const savedBadgeTitle = {
-    //   title: "Rabbit",
-    //   subtitle: "Getting Started",
-    //   emoji: "🐰",
-    // };
 
     Logger.log(
       "Checking badge upgrade. Current:",
@@ -279,259 +311,162 @@ export default function WorkoutScreen() {
   };
 
   useEffect(() => {
-    checkBadgeUpgrade();
-  }, [userBadge?.title]);
+    checkBadgeUpgrade().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per badge change
+  }, [userBadge?.title, homeLoaded]);
+
+  // Taps queued up while the JS thread is busy (slow phones) used to arrive
+  // after the badge sheet had closed and open it again, over and over. Ignore
+  // taps while it's open and for a moment after it closes.
+  const badgeInfoClosedAt = useRef(0);
+  const openBadgeInfo = () => {
+    if (badgeInfoVisible || Date.now() - badgeInfoClosedAt.current < 700)
+      return;
+    tapHaptic();
+    setBadgeInfoVisible(true);
+  };
+  const closeBadgeInfo = () => {
+    badgeInfoClosedAt.current = Date.now();
+    setBadgeInfoVisible(false);
+  };
+
+  const openQuickStart = openWorkoutLevelModal;
+
+  const trending = trendingQuickStart(user);
+  const renderHiitCard = useCallback(
+    ({ item }) => (
+      <HIITCard
+        item={item}
+        onClick={openQuickStart}
+        pro={isProPlan(item)}
+        locked={!hasAccess(item)}
+        trending={item.bodyPart === trending}
+      />
+    ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- proTick re-checks locks
+    [openQuickStart, trending, user, proTick],
+  );
+
+  const firstName = (user?.name || "").trim().split(/\s+/)[0];
 
   return (
     <View style={styles.container}>
-      <StatusBar style="dark" backgroundColor={colors.white} />
+      <StatusBar style={isDark ? "light" : "dark"} backgroundColor={colors.screen} />
 
-      <Animated.View
-        style={[
-          styles.animatedContainer,
-          {
-            opacity: fadeAnim,
-            transform: [{ translateY: slideAnim }, { scale: scaleAnim }],
-          },
-        ]}
-      >
+      <View style={styles.animatedContainer}>
         <ScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.scrollContent}
+          // Jack's floating bubble steps aside while the list is moving.
+          {...bubbleScrollFade}
         >
-          {/* HEADER */}
+          {/* HEADER — greeting, level, scan. The quote is one quiet line. */}
           <View style={styles.header}>
-            <View style={styles.nameContainer}>
-              <View style={styles.avatarCircle}>{renderGenderIcon()}</View>
-
-              <View style={styles.headerTextBlock}>
-                <Text style={styles.greetingText}>
-                  {t("welcome", { name: user?.name || "" })}
-                </Text>
-
-                <Text style={styles.subTitle}>
-                  Sore today, strong tomorrow.
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.statsRow}>
-              <TouchableOpacity onPress={() => setOpenBadgeModal(true)}>
-                <View style={styles.badgeContainer}>
-                  {userBadge?.image ? (
-                    <Image source={userBadge.image} style={styles.badgeImage} />
-                  ) : (
-                    <View style={styles.badgeEmojiWrap}>
-                      <Text style={styles.badgeEmoji}>
-                        {userBadge?.emoji || "🏅"}
-                      </Text>
-                    </View>
-                  )}
-                  <View style={{ marginStart: 10 }}>
-                    <Text style={styles.badgeTitle}>{userBadge.title}</Text>
-                    <Text style={styles.badgeSubtitle}>
-                      {userBadge.subtitle}
-                    </Text>
-                  </View>
-                </View>
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          {/* HERO CARD */}
-          <LinearGradient
-            colors={[colors.primary, "#7C3AED"]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.heroCard}
-          >
-            <View style={styles.heroTopRow}>
-              <View>
-                <Text style={styles.heroSmallText}>Your progress</Text>
-                <Text style={styles.heroTitle}>Keep the streak alive</Text>
-              </View>
-
-              <View style={styles.heroIconCircle}>
-                <Ionicons name="barbell-outline" size={24} color="#FFFFFF" />
-              </View>
-            </View>
-
-            <View style={styles.heroStatsRow}>
-              <View style={styles.heroStatItem}>
-                <Ionicons name="barbell-outline" size={18} color="#FFFFFF" />
-                <Text style={styles.heroStatValue}>
-                  {stats.totalWorkouts || 0}
-                </Text>
-                <Text style={styles.heroStatLabel}>Completed</Text>
-              </View>
-
-              <View style={styles.heroDivider} />
-
-              <View style={styles.heroStatItem}>
-                <Ionicons name="flame-outline" size={18} color="#FFFFFF" />
-                <Text style={styles.heroStatValue}>
-                  {stats.totalCalories || 0}
-                </Text>
-                <Text style={styles.heroStatLabel}>Kcal Burned</Text>
-              </View>
-
-              <View style={styles.heroDivider} />
-
-              <View style={styles.heroStatItem}>
-                <Ionicons name="calendar-outline" size={18} color="#FFFFFF" />
-                <Text style={styles.heroStatValue}>
-                  {stats.activeDays || 0}
-                </Text>
-                <Text style={styles.heroStatLabel}>Active Days</Text>
-              </View>
-            </View>
-          </LinearGradient>
-
-          {/* WEEKLY ATTENDANCE */}
-
-          {/* QUICK WORKOUTS */}
-          <View style={styles.sectionBlock}>
-            <View style={styles.sectionHeader}>
-              <View>
-                <Text style={styles.sectionTitle}>{t("quickWorkouts")}</Text>
-                <Text style={styles.sectionSubtitle}>
-                  Choose where you want to train
-                </Text>
-              </View>
-
-              <View style={styles.smallIconBadge}>
-                <Ionicons
-                  name="flash-outline"
-                  size={18}
-                  color={colors.primary}
-                />
-              </View>
-            </View>
-
-            <View style={styles.gridContainer}>
-              {bodyParts.map((item, index) => (
-                <Pressable
-                  key={index}
-                  style={({ pressed }) => [
-                    styles.gridItem,
-                    pressed && styles.gridItemPressed,
-                  ]}
-                  onPress={() => openWorkoutLevelModal(item)}
-                >
-                  <View style={styles.quickCard}>
-                    <View style={styles.quickImageCircle}>
-                      <CircularImage
-                        source={item.image}
-                        size={scaleHeight(68)}
-                      />
-                    </View>
-
-                    <Text
-                      style={styles.bodyPartName}
-                      numberOfLines={1}
-                      ellipsizeMode="tail"
-                    >
-                      {item.bodyPart}
-                    </Text>
-                  </View>
-                </Pressable>
-              ))}
-            </View>
-          </View>
-
-          <View style={styles.sectionCard}>
-            <View style={styles.sectionHeader}>
-              <View>
-                <Text style={styles.sectionTitle}>{t("weeklyAttendance")}</Text>
-                <Text style={styles.sectionSubtitle}>
-                  {weeklyProgressPercent}% completed this week
-                </Text>
-              </View>
-
-              <View style={styles.attendedPill}>
-                <Octicons
-                  name="dot-fill"
-                  size={scaleHeight(18)}
-                  color={colors.green}
-                />
-                <Text style={styles.attendedPillText}>
-                  {attendedDays} Day{attendedDays !== 1 ? "s" : ""}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.progressTrack}>
-              <View
-                style={[
-                  styles.progressFill,
-                  {
-                    width: `${weeklyProgressPercent}%`,
-                  },
-                ]}
-              />
-            </View>
-
-            <View style={styles.weekContainer}>
-              {weeklyWorkouts.map((item) => (
-                <View style={styles.weekItem} key={item.day}>
-                  <Text style={styles.weekTitle}>{DAY_LABELS[item.day]}</Text>
-
-                  {renderWeeklyIcon(item)}
-
-                  <Text style={styles.workoutNameSub} numberOfLines={1}>
-                    {item.isWorkout
-                      ? getShortBodyPartName(item.bodyPart)
-                      : item.isWorkout === null
-                        ? "Soon"
-                        : "-"}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          </View>
-
-          {/* POPULAR WORKOUTS */}
-          <View style={styles.popularHeader}>
-            <View>
-              <Text style={styles.sectionTitle}>{t("popularWorkouts")}</Text>
-              <Text style={styles.sectionSubtitle}>
-                Beginner friendly picks
+            <View style={styles.headerText}>
+              <Text style={styles.hello}>{t(greetingKey())}</Text>
+              <Text style={styles.name} numberOfLines={1}>
+                {firstName ? `${firstName} 👋` : "👋"}
               </Text>
             </View>
 
-            <View style={styles.trendingBadge}>
-              <Ionicons name="trending-up" size={20} color={colors.green} />
+            <View style={styles.headerRight}>
+              {userBadge?.title ? (
+                <View>
+                  <Pressable
+                    onPress={openBadgeInfo}
+                    style={({ pressed }) => [
+                      styles.level,
+                      pressed && { opacity: 0.7 },
+                    ]}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Your level: ${userBadge.title}. View badges`}
+                  >
+                    <Text style={styles.levelEmoji}>{userBadge.emoji}</Text>
+                    <Text style={styles.levelText}>{userBadge.title}</Text>
+                    <Ionicons
+                      name="chevron-forward"
+                      size={ms(11)}
+                      color={colors.primary}
+                    />
+                  </Pressable>
+                </View>
+              ) : null}
+
+              {/* Food-label scanner — top-right entry point */}
+              {FOOD_SCAN_ENABLED ? <ScanButton /> : null}
             </View>
           </View>
 
+          {/* Year recap; dates in constants/recap.js. */}
+          <RecapCard />
+
+          {/* One card for today: mascot, the last 7 days, totals and the
+              "plan my session" flow — previously three separate cards. */}
+          <TodayCard
+            name={user?.name}
+            gender={user?.gender}
+            experience={user?.experience}
+            streak={home?.streak ?? 0}
+            daysSinceLast={home?.daysSinceLast ?? -1}
+            history={home?.recent ?? EMPTY}
+            totalCount={home?.total}
+            onStart={openWorkoutLevelModal}
+          />
+
+          {/* Beginner plans in progress: today's day, every time they open. */}
+          <ActivePlans />
+
+          <SectionHeader title={t("quickStarts")} icon="flash" />
+          {/* The original banner cards, unchanged — the posters carry their
+              own artwork and text, so they're shown whole. */}
           <FlatList
             horizontal
             showsHorizontalScrollIndicator={false}
             data={hiitWorkouts}
-            keyExtractor={(item, index) => `hiit-${item.id || index}`}
-            renderItem={({ item }) => (
-              <HIITCard
-                item={item}
-                onClick={(selectedItem) => {
-                  Logger.log("Selected HIIT workout--->", selectedItem);
-                  openWorkoutLevelModal(selectedItem);
-                }}
-              />
-            )}
+            keyExtractor={hiitKey}
+            renderItem={renderHiitCard}
             contentContainerStyle={styles.hiitListContent}
-            snapToInterval={scaleWidth(300)}
-            snapToAlignment="center"
+            // Snap card-by-card from the left edge, so the next banner always
+            // peeks in on the right — "swipe for more" without any text.
+            snapToInterval={HIIT_CARD_WIDTH + HIIT_CARD_GAP}
+            snapToAlignment="start"
             decelerationRate="fast"
             bounces={false}
             pagingEnabled={false}
             getItemLayout={(data, index) => ({
-              length: scaleWidth(300) + 20,
-              offset: (scaleWidth(300) + 20) * index,
+              length: HIIT_CARD_WIDTH + HIIT_CARD_GAP,
+              offset: (HIIT_CARD_WIDTH + HIIT_CARD_GAP) * index,
               index,
             })}
           />
+
+          {/* Quick starts cards already end with their own white space. */}
+          <SectionHeader title={t("trainByBodyPart")} style={styles.sectionTight} />
+          <BodyPartGrid
+            items={orderedBodyParts}
+            onSelect={openWorkoutLevelModal}
+          />
+
+          <SectionHeader
+            title="Recover from Injury"
+            subtitle="Gentle moves for back, neck, shoulder and knee recovery"
+            icon="medkit-outline"
+          />
+          <FlatList
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            data={recoveryWorkouts}
+            keyExtractor={hiitKey}
+            renderItem={renderRecoveryCard}
+            contentContainerStyle={styles.hiitListContent}
+            snapToInterval={HIIT_CARD_WIDTH + HIIT_CARD_GAP}
+            snapToAlignment="start"
+            decelerationRate="fast"
+            bounces={false}
+          />
         </ScrollView>
-      </Animated.View>
+      </View>
 
       {openModal ? (
         <WorkoutLevelModal
@@ -542,439 +477,125 @@ export default function WorkoutScreen() {
         />
       ) : null}
 
-      {openBadgeModal ? (
-        <WorkoutBadgeInfo
-          userBadge={userBadge}
-          visible={openBadgeModal}
-          setVisible={setOpenBadgeModal}
-        />
-      ) : null}
 
       {/* Always mounted (toggle via `visible`) — conditionally mounting a
           <Modal> flickers/double-animates on Android. */}
+      {/* Only while this tab is actually on screen. The level-up is detected
+          right after a workout, while the Congrats screen is still on top; a
+          Modal opened from a hidden screen was invisible on Android but
+          caught every tap, so Congrats looked frozen. It now waits and pops
+          up when the user comes back here. */}
       <BadgeLevelUpModal
-        visible={badgeLevelUpVisible}
+        visible={badgeLevelUpVisible && isScreenFocused}
         setVisible={setBadgeLevelUpVisible}
         oldBadge={badgeUpgradeData.oldBadge}
         newBadge={badgeUpgradeData.newBadge}
         score={userBadge?.score}
+      />
+
+      {badgeInfoVisible ? (
+        <WorkoutBadgeInfo
+          userBadge={userBadge}
+          visible={badgeInfoVisible}
+          setVisible={closeBadgeInfo}
+        />
+      ) : null}
+
+      <WaterPromptModal
+        visible={waterPromptVisible}
+        showPeriods={user?.gender === "Female"}
+        initialTab={promptTab}
+        onClose={() => {
+          setWaterPromptVisible(false);
+          markWaterPromptDismissed();
+        }}
+        onEnable={(tab) => {
+          setWaterPromptVisible(false);
+          router.push(
+            tab === "period" ? "/profile/water?tab=period" : "/profile/water",
+          );
+        }}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#F7F8FA",
-  },
-
-  animatedContainer: {
-    flex: 1,
-  },
-
-  scrollContent: {
-    paddingBottom: scaleHeight(70),
-  },
+  container: { flex: 1, backgroundColor: colors.screen },
+  animatedContainer: { flex: 1 },
+  // Room for the tab bar and the floating Jack bubble.
+  scrollContent: { paddingBottom: scaleHeight(110) },
 
   header: {
     flexDirection: "row",
-    paddingHorizontal: moderateScale(20),
-    paddingTop: moderateScale(14),
-    paddingBottom: moderateScale(12),
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: colors.white,
+    paddingHorizontal: 20,
+    paddingTop: ms(3),
   },
-
-  nameContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: moderateScale(12),
-    flex: 1,
-  },
-
-  avatarCircle: {
-    width: moderateScale(52),
-    height: moderateScale(52),
-    borderRadius: moderateScale(26),
-    backgroundColor: colors.primary + "12",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  headerTextBlock: {
-    flex: 1,
-  },
-
-  greetingText: {
-    fontSize: moderateScale(14),
-    fontFamily: "OpenSans_800ExtraBold",
-    color: colors.text,
-  },
-
-  subTitle: {
-    fontSize: moderateScale(11),
+  headerText: { flex: 1, paddingRight: 10 },
+  hello: {
+    fontSize: ms(12),
+    lineHeight: ms(16),
     fontFamily: "OpenSans_500Medium",
     color: colors.textLight,
-    marginTop: moderateScale(3),
   },
-
-  calorieContainer: {
-    gap: moderateScale(5),
-    borderRadius: moderateScale(999),
-    borderWidth: 1,
-    borderColor: colors.primary + "22",
-    backgroundColor: colors.primary + "10",
-    paddingVertical: moderateScale(8),
-    paddingHorizontal: moderateScale(12),
-    flexDirection: "row",
-    alignItems: "center",
-  },
-
-  statsRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginTop: 10,
-    gap: 12,
-  },
-
-  calorieContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#FFF5F0",
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 14,
-  },
-
-  badgeContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#F7FAFC",
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 14,
-    // flex: 1,
-    marginStart: 10,
-  },
-
-  badgeImage: {
-    width: scaleWidth(38),
-    height: scaleHeight(42),
-    resizeMode: "contain",
-  },
-
-  badgeTitle: {
-    fontFamily: "OpenSans_700Bold",
-    fontSize: 14,
+  name: {
+    fontSize: ms(14),
+    lineHeight: ms(26),
+    fontFamily: "OpenSans_800ExtraBold",
     color: colors.text,
+    letterSpacing: -0.4,
   },
-
-  badgeSubtitle: {
-    fontFamily: "OpenSans_400Regular",
-    fontSize: 11,
-    color: "#64748B",
-    marginTop: 2,
+  headerRight: { flexDirection: "row", alignItems: "center", gap: 6 },
+  level: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    backgroundColor: colors.primarySoft,
+    borderRadius: 999,
+    paddingVertical: 5,
+    paddingLeft: 8,
+    paddingRight: 7,
   },
-
-  streakTitle: {
-    fontSize: moderateScale(13),
-    fontFamily: "OpenSans_700Bold",
+  levelEmoji: { fontSize: ms(12) },
+  levelText: {
+    fontSize: ms(11),
+    fontFamily: "OpenSans_600SemiBold",
     color: colors.primary,
   },
 
-  heroCard: {
-    marginHorizontal: moderateScale(20),
-    marginTop: moderateScale(10),
-    borderRadius: moderateScale(24),
-    padding: moderateScale(18),
-    shadowColor: colors.primary,
-    shadowOpacity: 0.24,
-    shadowRadius: 18,
-    shadowOffset: {
-      width: 0,
-      height: 10,
-    },
-    elevation: 6,
-  },
-
-  heroTopRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-
-  heroSmallText: {
-    fontSize: moderateScale(12),
-    fontFamily: "OpenSans_600SemiBold",
-    color: "rgba(255,255,255,0.76)",
-  },
-
-  heroTitle: {
-    fontSize: moderateScale(20),
-    fontFamily: "OpenSans_800ExtraBold",
-    color: "#FFFFFF",
-    marginTop: moderateScale(2),
-  },
-
-  heroIconCircle: {
-    width: moderateScale(48),
-    height: moderateScale(48),
-    borderRadius: moderateScale(24),
-    backgroundColor: "rgba(255,255,255,0.18)",
+  // 24 between sections, everywhere on this screen.
+  section: { paddingHorizontal: 20, marginTop: ms(18) },
+  sectionTight: { marginTop: ms(6) },
+  sectionRow: { flexDirection: "row", alignItems: "center", gap: 7 },
+  sectionIcon: {
+    width: ms(22),
+    height: ms(22),
+    borderRadius: ms(11),
+    backgroundColor: colors.primarySoft,
     alignItems: "center",
     justifyContent: "center",
   },
-
-  heroDescription: {
-    fontSize: moderateScale(13),
-    fontFamily: "OpenSans_500Medium",
-    color: "rgba(255,255,255,0.86)",
-    lineHeight: moderateScale(20),
-    marginTop: moderateScale(10),
-    maxWidth: "92%",
-  },
-
-  heroStatsRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginTop: moderateScale(18),
-    backgroundColor: "rgba(255,255,255,0.14)",
-    borderRadius: moderateScale(18),
-    paddingVertical: moderateScale(12),
-  },
-
-  heroStatItem: {
-    flex: 1,
-    alignItems: "center",
-  },
-
-  heroStatValue: {
-    fontSize: moderateScale(18),
-    fontFamily: "OpenSans_800ExtraBold",
-    color: "#FFFFFF",
-  },
-
-  heroStatLabel: {
-    fontSize: moderateScale(10),
-    fontFamily: "OpenSans_600SemiBold",
-    color: "rgba(255,255,255,0.78)",
-    marginTop: moderateScale(2),
-  },
-
-  heroDivider: {
-    width: 1,
-    height: moderateScale(32),
-    backgroundColor: "rgba(255,255,255,0.2)",
-  },
-
-  sectionCard: {
-    marginHorizontal: moderateScale(20),
-    marginTop: moderateScale(10),
-    backgroundColor: colors.white,
-    borderRadius: moderateScale(22),
-    padding: moderateScale(16),
-    borderWidth: 1,
-    borderColor: "#EEF0F4",
-    shadowColor: "#000",
-    shadowOpacity: 0.05,
-    shadowRadius: 12,
-    shadowOffset: {
-      width: 0,
-      height: 6,
-    },
-    elevation: 3,
-  },
-
-  sectionBlock: {
-    marginHorizontal: moderateScale(20),
-    marginTop: moderateScale(15),
-  },
-
-  sectionHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-
   sectionTitle: {
-    fontSize: moderateScale(17),
-    fontFamily: "OpenSans_800ExtraBold",
-    color: colors.text,
-  },
-
-  sectionSubtitle: {
-    fontSize: moderateScale(12),
-    fontFamily: "OpenSans_500Medium",
-    color: colors.textLight,
-    marginTop: moderateScale(3),
-  },
-
-  attendedPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: moderateScale(4),
-    backgroundColor: colors.green + "14",
-    paddingHorizontal: moderateScale(10),
-    paddingVertical: moderateScale(7),
-    borderRadius: moderateScale(999),
-  },
-
-  attendedPillText: {
-    fontSize: moderateScale(11),
-    fontFamily: "OpenSans_700Bold",
-    color: colors.green,
-  },
-
-  progressTrack: {
-    height: moderateScale(8),
-    backgroundColor: "#EEF1F5",
-    borderRadius: moderateScale(999),
-    overflow: "hidden",
-    marginTop: moderateScale(14),
-  },
-
-  progressFill: {
-    height: "100%",
-    backgroundColor: colors.green,
-    borderRadius: moderateScale(999),
-  },
-
-  weekContainer: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginTop: moderateScale(14),
-  },
-
-  weekItem: {
-    flex: 1,
-    alignItems: "center",
-  },
-
-  weekTitle: {
-    fontSize: moderateScale(11),
+    fontSize: ms(16),
     fontFamily: "OpenSans_700Bold",
     color: colors.text,
-    marginBottom: moderateScale(7),
+    letterSpacing: -0.2,
   },
-
-  weekIconCircle: {
-    width: moderateScale(28),
-    height: moderateScale(28),
-    borderRadius: moderateScale(14),
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  weekDoneCircle: {
-    backgroundColor: colors.green,
-  },
-
-  weekMissedCircle: {
-    backgroundColor: colors.errorRed,
-  },
-
-  weekPendingCircle: {
-    backgroundColor: "#F1F3F7",
-    borderWidth: 1,
-    borderColor: "#E4E7EC",
-  },
-
-  workoutNameSub: {
-    fontSize: moderateScale(10),
-    fontFamily: "OpenSans_600SemiBold",
-    marginTop: moderateScale(6),
+  sectionSub: {
+    fontSize: ms(12),
+    fontFamily: "OpenSans_400Regular",
     color: colors.textLight,
-    maxWidth: scaleWidth(42),
-    textAlign: "center",
+    marginTop: 2,
   },
 
-  smallIconBadge: {
-    width: moderateScale(38),
-    height: moderateScale(38),
-    borderRadius: moderateScale(19),
-    backgroundColor: colors.primary + "12",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  gridContainer: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-    marginTop: moderateScale(14),
-  },
-
-  gridItem: {
-    width: "31.5%",
-    marginBottom: moderateScale(12),
-  },
-
-  gridItemPressed: {
-    transform: [{ scale: 0.97 }],
-    opacity: 0.85,
-  },
-
-  quickCard: {
-    backgroundColor: colors.white,
-    borderRadius: moderateScale(18),
-    paddingVertical: moderateScale(14),
-    paddingHorizontal: moderateScale(6),
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#EEF0F4",
-    shadowColor: "#000",
-    shadowOpacity: 0.045,
-    shadowRadius: 10,
-    shadowOffset: {
-      width: 0,
-      height: 5,
-    },
-    elevation: 2,
-  },
-
-  quickImageCircle: {
-    width: moderateScale(76),
-    height: moderateScale(76),
-    borderRadius: moderateScale(38),
-    backgroundColor: "#F7F8FA",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  bodyPartName: {
-    fontSize: moderateScale(11),
-    textAlign: "center",
-    fontFamily: "OpenSans_800ExtraBold",
-    color: colors.text,
-    marginTop: moderateScale(9),
-    maxWidth: "90%",
-  },
-
-  popularHeader: {
-    marginHorizontal: moderateScale(20),
-    marginTop: moderateScale(15),
-    marginBottom: moderateScale(12),
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-
-  trendingBadge: {
-    width: moderateScale(38),
-    height: moderateScale(38),
-    borderRadius: moderateScale(19),
-    backgroundColor: colors.green + "14",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
+  // Original banner list spacing, plus a little top room under the new header.
+  // Same 20 side margin as everything above; the trailing card gap already
+  // gives the last banner its right-hand space.
   hiitListContent: {
-    paddingLeft: moderateScale(20),
-    paddingRight: moderateScale(20),
-    paddingBottom: moderateScale(30),
+    paddingLeft: 20,
+    paddingRight: 20 - HIIT_CARD_GAP,
+    paddingTop: 12,
   },
 });

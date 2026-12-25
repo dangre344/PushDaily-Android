@@ -1,5 +1,4 @@
 import {
-  Alert,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -10,18 +9,25 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { createUniqueId, daysArr } from "@/constants/utils.js";
 import { useEffect, useRef, useState } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
+import InjuryPicker from "../../components/signup/InjuryPicker.js";
 import { useTranslation } from "react-i18next";
 import { ScrollView, StyleSheet, View } from "react-native";
-import { Button } from "../../components/ui/Button.js";
 
 import { Logger } from "@/constants/Logger.js";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Toast } from "toastify-react-native";
 import InputText from "../../components/ui/InputText.js";
+import NotificationPrimer from "../../components/ui/NotificationPrimer.js";
 import MeasurementsStep from "../../components/ui/MeasurementStep.js";
+import ReminderTimePicker from "../../components/ui/ReminderTimePicker.js";
 import MultipleSelector from "../../components/ui/MultipleSelector.js";
 import StepContainer from "../../components/ui/StepContainer.js";
+import {
+  applyInstallAttributionToProfile,
+  getInstallAttribution,
+} from "../../constants/installAttribution.js";
+import { scheduleWorkoutReminders } from "../../constants/workoutReminders";
 import { registerUser, trackEvent } from "../../constants/mixpanel.js";
 
 import { useUser } from "@/constants/UserContext.js";
@@ -30,11 +36,13 @@ import { yupResolver } from "@hookform/resolvers/yup";
 import * as Notifications from "expo-notifications";
 
 import { scaling } from "@/constants/useScaling.js";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import * as yup from "yup";
 import { OptionCardController } from "../../components/ui/OptionCard.js";
-import SliderSelector from "../../components/ui/SliderSelector.js";
+import AgeField from "../../components/ui/AgeField.js";
+import { SignupFooter, SignupHeader } from "../../components/ui/SignupChrome.js";
 import { colors } from "../../constants/colors.js";
+import { saveQuickStartOrder } from "../../constants/quickStartOrder.js";
 
 export default function Signup() {
   const { from } = useLocalSearchParams();
@@ -43,13 +51,19 @@ export default function Signup() {
 
   Logger.log("Signup screen - isEditMode:", isEditMode);
   const [updateSuccessVisible, setUpdateSuccessVisible] = useState(false);
+  const [primerVisible, setPrimerVisible] = useState(false);
   // Prevents double-taps on "Finish" from re-triggering the permission popup.
   const isFinishingRef = useRef(false);
   const { t } = useTranslation();
   const router = useRouter();
-  const totalSteps = 7;
+  const totalSteps = 6;
   const [step, setStep] = useState(1);
-  const progress = (step / totalSteps) * 100;
+  // 1 = forward, -1 = back — only drives which side the next step slides in from.
+  const [direction, setDirection] = useState(1);
+  // UI-only memory for the measurements step, kept here so it survives that
+  // step unmounting when the user moves Back/Continue: which values they've
+  // actually touched, and the units they picked.
+  const measureUi = useRef({});
 
   const { user, updateUser } = useUser();
 
@@ -110,6 +124,9 @@ export default function Signup() {
 
     experience: yup.string().trim().required("Experience is required"),
 
+    // Body parts with an injury; ["none"] when there are none (the default).
+    injuries: yup.array().of(yup.string()).notRequired(),
+
     goal: yup.string().trim().required("Goal is required"),
 
     days: yup
@@ -119,6 +136,9 @@ export default function Signup() {
       .required("Days are required"),
 
     time: yup.string().trim().required("Workout time is required"),
+
+    // Custom reminder time ("HH:mm", 24h). Optional — seeded from the slot.
+    reminderTime: yup.string().notRequired(),
   });
 
   useEffect(() => {
@@ -152,9 +172,11 @@ export default function Signup() {
       weightLbs: user?.weightLbs || "",
 
       experience: user?.experience || "",
+      injuries: Array.isArray(user?.injuries) && user.injuries.length ? user.injuries : ["none"],
       goal: user?.goal || "",
       days: user?.days || [],
       time: user?.time || "",
+      reminderTime: user?.reminderTime || "",
     },
   });
 
@@ -163,7 +185,9 @@ export default function Signup() {
   const onSubmit = async (data) => {
     Logger.log("Form Data:", data);
 
-    const userId = createUniqueId();
+    // Editing keeps the same id: a new one on every edit broke anything keyed
+    // to the user (analytics identity, saved data).
+    const userId = isEditMode && user?._id ? user._id : createUniqueId();
 
     const userData = {
       ...data,
@@ -181,6 +205,8 @@ export default function Signup() {
         _id: userId,
       });
 
+      // Gender or age may have changed: re-order Quick starts once, now.
+      await saveQuickStartOrder(userData);
       await updateUser(userData);
 
       setUpdateSuccessVisible(true);
@@ -190,11 +216,21 @@ export default function Signup() {
       // Users and all later events are attributed to this distinct id.
       await registerUser(userId, { ...userData, $created: new Date().toISOString() });
 
+      // Where this user came from — e.g. utm_source "instagram". Read from what
+      // was captured on first launch, so it holds however long they took to
+      // sign up. The profile write is set-once and skips "unknown", so a
+      // referrer that resolves on a later launch can still land.
+      const attribution = await getInstallAttribution();
+      await applyInstallAttributionToProfile(userId);
+
       await trackEvent("Signup Completed", {
         ...userData,
         _id: userId,
+        ...attribution,
       });
 
+      // Quick starts order is decided once, here, from gender and age.
+      await saveQuickStartOrder(userData);
       await updateUser(userData);
 
       router.replace("/home");
@@ -222,134 +258,14 @@ export default function Signup() {
     }
   };
 
-  const scheduleNotification = async (timeValue) => {
-    const notificationTime = getNotificationTime(timeValue);
-    if (!notificationTime) return;
-
-    await Notifications.cancelAllScheduledNotificationsAsync();
-
-    const reminderMinute = notificationTime.minute - 15;
-    const reminderHour =
-      reminderMinute < 0 ? notificationTime.hour - 1 : notificationTime.hour;
-    const adjustedMinute =
-      reminderMinute < 0 ? reminderMinute + 60 : reminderMinute;
-
-    const allContent = [
-      {
-        reminder: {
-          title: "Sunday Prep 🌅",
-          body: "Get ready! Workout in 15 minutes. Start the week strong!",
-        },
-        start: {
-          title: "Start the Week Strong 💪",
-          body: "Sunday sets the tone. Let's crush it!",
-        },
-      },
-      {
-        reminder: {
-          title: "Monday Motivation 🔥",
-          body: "15 minutes to go! Time to make Monday count.",
-        },
-        start: {
-          title: "New Week, New Goals 🚀",
-          body: "Monday energy is unmatched. Let's go!",
-        },
-      },
-      {
-        reminder: {
-          title: "Keep It Going 💥",
-          body: "Workout in 15 minutes. You showed up yesterday — do it again!",
-        },
-        start: {
-          title: "Tuesday Grind 🏋️",
-          body: "Two days in. Consistency is building. Keep pushing!",
-        },
-      },
-      {
-        reminder: {
-          title: "Midweek Check-In ⚡",
-          body: "Halfway through the week! Workout starts in 15 minutes.",
-        },
-        start: {
-          title: "Hump Day Hustle 💦",
-          body: "Wednesday warrior. You're halfway there — finish strong!",
-        },
-      },
-      {
-        reminder: {
-          title: "Almost Friday 🎯",
-          body: "One more push! Your workout begins in 15 minutes.",
-        },
-        start: {
-          title: "Thursday Power 🏃",
-          body: "Don't stop now — the weekend is almost here. Give it everything!",
-        },
-      },
-      {
-        reminder: {
-          title: "Friday Finisher 🙌",
-          body: "End the week right! Workout starts in 15 minutes.",
-        },
-        start: {
-          title: "Finish the Week Strong 🔥",
-          body: "Friday energy hits different. Make this one count!",
-        },
-      },
-      {
-        reminder: {
-          title: "Weekend Warrior 🏆",
-          body: "No rest for the committed! Workout in 15 minutes.",
-        },
-        start: {
-          title: "Saturday Sweat Session 💪",
-          body: "Champions train on weekends too. Let's get it!",
-        },
-      },
-    ];
-
-    // Schedule one WEEKLY notification per day — 7 reminders + 7 starts = 14 total
-    for (let weekday = 0; weekday <= 6; weekday++) {
-      const content = allContent[weekday];
-
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title: content.reminder.title,
-          body: content.reminder.body,
-          sound: true,
-          vibrate: [0, 250, 250, 250],
-          autoDismiss: true,
-          data: { screen: "Home" },
-        },
-        trigger: {
-          type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
-          weekday: weekday + 1, // expo-notifications: 1 = Sunday, 7 = Saturday
-          hour: reminderHour,
-          minute: adjustedMinute,
-        },
-      });
-
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title: content.start.title,
-          body: content.start.body,
-          sound: true,
-          vibrate: [0, 250, 250, 250],
-          autoDismiss: true,
-          data: { screen: "Home" },
-        },
-        trigger: {
-          type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
-          weekday: weekday + 1,
-          hour: notificationTime.hour,
-          minute: notificationTime.minute,
-        },
-      });
-    }
-
-    Logger.log(
-      "[Notifications] Scheduled 14 weekly notifications (7 days × 2)",
-    );
-  };
+  // 14 weekly reminders (15 min before + at the workout time) in Jack's voice.
+  // Replaces only workout reminders — water, quiz and period stay scheduled.
+  const scheduleNotification = async (timeValue) =>
+    scheduleWorkoutReminders({
+      time: timeValue,
+      reminderTime: form.getValues("reminderTime"),
+      name: form.getValues("name"),
+    });
 
   // Runs when validation fails inside handleSubmit. Reset the guard so the
   // user can tap "Finish" again instead of being permanently locked out.
@@ -376,6 +292,12 @@ export default function Signup() {
   // Navigate right away and schedule the 14 reminders in the background, so the
   // UI never freezes waiting on the sequential scheduleNotificationAsync calls.
   const finishAndNavigate = (granted) => {
+    // Track whether the user accepted or declined notifications.
+    trackEvent("Notification Permission", {
+      accepted: !!granted,
+      context: isEditMode ? "edit" : "signup",
+    });
+
     if (granted) {
       scheduleNotification(form.getValues("time")).catch((e) =>
         Logger.log("Failed to schedule notification:", e),
@@ -385,57 +307,73 @@ export default function Signup() {
     setTimeout(() => submitForm(), 0);
   };
 
-  const askNotificationPopup = () => {
-    Alert.alert(
-      "Never miss your notification",
-      "Allow notifications so we can remind you at your selected time.",
-      [
-        {
-          text: "Later",
-          style: "cancel",
-          // User chose to skip — continue without scheduling, no toast needed.
-          onPress: () => finishAndNavigate(false),
-        },
-        {
-          text: "Yes",
-          onPress: async () => {
-            const granted = await requestNotificationPermission();
-            Logger.log("Notification permission granted:", granted);
-            if (!granted) {
-              Toast.info(
-                "Reminders are off. You can enable them anytime in Settings.",
-                "top",
-              );
-            }
-            finishAndNavigate(granted);
-          },
-        },
-      ],
-      { cancelable: false },
-    );
+  const askNotificationPopup = () => setPrimerVisible(true);
+
+  // User chose to skip — continue without scheduling, no toast needed. The OS
+  // prompt is never fired, so their one system-level shot is still unspent.
+  const onPrimerSkip = () => {
+    setPrimerVisible(false);
+    finishAndNavigate(false);
   };
+
+  const onPrimerAllow = async () => {
+    setPrimerVisible(false);
+    const granted = await requestNotificationPermission();
+    Logger.log("Notification permission granted:", granted);
+    if (!granted) {
+      Toast.info(
+        "Reminders are off. You can enable them anytime in Settings.",
+        "top",
+      );
+    }
+    finishAndNavigate(granted);
+  };
+
+  /**
+   * The actual reminder time, shown in the primer so the ask is concrete
+   * rather than a vague promise. Mirrors scheduleNotification's 15-minute
+   * head start; returns null if the time cannot be resolved, and the primer
+   * falls back to generic wording.
+   */
+  const reminderLabel = (() => {
+    const custom = form.getValues("reminderTime");
+    let t = null;
+
+    if (custom && /^\d{1,2}:\d{2}$/.test(custom)) {
+      const [hh, mm] = custom.split(":").map((n) => parseInt(n, 10));
+      if (Number.isFinite(hh) && Number.isFinite(mm)) t = { hour: hh, minute: mm };
+    }
+    if (!t) t = getNotificationTime(form.getValues("time"));
+    if (!t) return null;
+
+    const total = (t.hour * 60 + t.minute - 15 + 1440) % 1440;
+    const h24 = Math.floor(total / 60);
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    return `${h12}:${String(total % 60).padStart(2, "0")} ${h24 < 12 ? "AM" : "PM"}`;
+  })();
 
   const nextStep = () => {
     Logger.log("gender---->" + form.getValues("gender"));
+    // Step 1 combines gender + name + age.
     if (step == 1 && form.getValues("gender") == "") {
       Toast.error(t("selectGender"), "top");
       return;
-    } else if (step == 2 && form.getValues("name") == "") {
+    } else if (step == 1 && form.getValues("name") == "") {
       Toast.error(t("enterName"), "top");
       return;
-    } else if (step == 2 && form.getValues("age") == 0) {
+    } else if (step == 1 && form.getValues("age") == 0) {
       Toast.error(t("selectAge"), "top");
       return;
-    } else if (step == 4 && form.getValues("experience") == "") {
+    } else if (step == 3 && form.getValues("experience") == "") {
       Toast.error(t("selectExp"), "top");
       return;
-    } else if (step == 5 && form.getValues("goal") == "") {
+    } else if (step == 4 && form.getValues("goal") == "") {
       Toast.error(t("selectGoal"), "top");
       return;
-    } else if (step == 6 && form.getValues("days") == "") {
+    } else if (step == 5 && form.getValues("days") == "") {
       Toast.error(t("selectDays"), "top");
       return;
-    } else if (step == 7 && form.getValues("time") == "") {
+    } else if (step == 6 && form.getValues("time") == "") {
       Toast.error(t("selectTime"), "top");
       return;
     }
@@ -444,6 +382,7 @@ export default function Signup() {
     Logger.log(" totalSteps:", totalSteps);
 
     if (step < totalSteps) {
+      setDirection(1);
       setStep(step + 1);
     } else {
       // Ignore extra taps while the finish flow / permission popup is running.
@@ -453,7 +392,11 @@ export default function Signup() {
     }
   };
 
-  const prevStep = () => step > 1 && setStep(step - 1);
+  const prevStep = () => {
+    if (step <= 1) return;
+    setDirection(-1);
+    setStep(step - 1);
+  };
 
   const toggleDay = (day) => {
     const current = form.days || [];
@@ -463,8 +406,8 @@ export default function Signup() {
     form.setValue("days", updated);
   };
 
-  // Each step as component:
-  const GenderStep = () => {
+  // Step 1: gender + name + age combined on one screen.
+  const AboutYouStep = () => {
     const { t } = useTranslation();
 
     return (
@@ -478,6 +421,8 @@ export default function Signup() {
             name="gender"
             rules={{ required: "Please select a gender" }}
             defaultValue={form.getValues("gender")}
+            horizontal
+            columns={3}
             options={[
               { emoji: "🚹", title: "Male" },
               { emoji: "🚺", title: "Female" },
@@ -485,49 +430,33 @@ export default function Signup() {
             ]}
           />
         </View>
-      </View>
-    );
-  };
-
-  const AgeStep = () => {
-    const { t } = useTranslation();
-
-    return (
-      <View style={styles.stepContainer}>
-        <Text style={styles.stepTitle}>{t("signup.age_title")}</Text>
-        <Text style={styles.stepSubtitle}>{t("signup.age_subtitle")}</Text>
-
-        <SliderSelector
-          control={form.control}
-          name="age"
-          label={t("selectAge")}
-          min={13}
-          defaultValue={form.getValues("age")}
-          max={80}
-          rules={{ required: "Please select your age" }}
-          units={t("years")}
-        />
 
         <InputText
           form={form}
           isOptional={false}
-          titleTextLabel={t("enterName")}
+          titleTextLabel="Full Name"
           fieldName={"name"}
           inputType="text"
-          placeholder={t("enterName")}
+          placeholder="Enter your full name"
+          rootContainer={styles.inputMargin}
+          icon="person-outline"
+          // Surface the keyboard's name suggestions (autofill) when available.
+          autoComplete="name"
+          textContentType="name"
+          autoCapitalize="words"
+          autoCorrect
+          importantForAutofill="yes"
+          keyboardType="default"
         />
 
-        {/* <InputText
-          form={form}
-          isOptional={true}
-          titleTextLabel={t("enterEmail")}
-          fieldName="email"
-          inputType="text"
-          placeholder={t("enterEmail")}
-          rootContainer={styles.inputMargin}
-          keyboardType="email-address"
-          autoCapitalize="none"
-        /> */}
+        <AgeField
+          control={form.control}
+          name="age"
+          label={t("selectAge")}
+          min={13}
+          max={80}
+          units={t("years")}
+        />
       </View>
     );
   };
@@ -561,6 +490,18 @@ export default function Signup() {
           ]}
         />
       </View>
+
+      <Text style={[styles.stepTitle, styles.injuryTitle]}>Any injuries or pain?</Text>
+      <Text style={styles.stepSubtitle}>
+        {"We'll go easy on these areas and suggest recovery workouts. Tap all that apply."}
+      </Text>
+      <Controller
+        control={form.control}
+        name="injuries"
+        render={({ field: { value, onChange } }) => (
+          <InjuryPicker value={value} onChange={onChange} />
+        )}
+      />
     </View>
   );
 
@@ -643,6 +584,7 @@ export default function Signup() {
             name="time"
             rules={{ required: "Please select your expereince" }}
             defaultValue=""
+            horizontal
             options={[
               {
                 emoji: "🌅",
@@ -674,57 +616,27 @@ export default function Signup() {
               },
             ]}
           />
+
+          {/* Custom reminder time — defaults from the selected slot */}
+          <ReminderTimePicker form={form} />
         </View>
       </View>
     );
   };
 
-  const renderStep = () => {
-    console.log("renderStep---->" + step);
-    switch (step) {
-      case 1:
-        return <GenderStep form={form} />;
-      case 2:
-        return <AgeStep />;
-      case 3:
-        return (
-          <MeasurementsStep
-            form={form}
-            minHeight={120}
-            maxHeight={240}
-            unitHeight="cm"
-            minWeight={30}
-            maxWeight={170}
-            unitWeight="kg"
-            selectedWeight={form.getValues("weight")}
-            selectedHeight={form.getValues("height")}
-          />
-        );
-      case 4:
-        return <ExperienceStep />;
-      case 5:
-        return <GoalStep />;
-      case 6:
-        return <DaysStep />;
-      case 7:
-        return <TimeStep />;
-      default:
-        return null;
-    }
-  };
-
   return (
     <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>{t("signup.title")}</Text>
-        <Text style={styles.headerSubtitle}>
-          {t("signup.step", { current: step, total: totalSteps })}
-        </Text>
-      </View>
+      {/* The old "filling correct details…" banner sat on every step and
+          pushed content down; the measurements step now carries a specific
+          version of that message where it actually matters. */}
+      <SignupHeader
+        step={step}
+        total={totalSteps}
+        title={t("signup.title")}
+        subtitle={t("signup.step", { current: step, total: totalSteps })}
+        onBack={prevStep}
+      />
 
-      <View style={styles.progressBarContainer}>
-        <View style={[styles.progressBar, { width: `${progress}%` }]} />
-      </View>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
@@ -735,37 +647,31 @@ export default function Signup() {
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
         >
-          <StepContainer step={step}>
-            {step === 1 && <GenderStep form={form} />}
-            {step === 2 && <AgeStep form={form} />}
-            {step === 3 && <MeasurementsStep form={form} />}
-            {step === 4 && <ExperienceStep form={form} />}
-            {step === 5 && <GoalStep form={form} />}
-            {step === 6 && <DaysStep form={form} />}
-            {step === 7 && <TimeStep form={form} />}
+          <StepContainer step={step} direction={direction}>
+            {step === 1 && <AboutYouStep form={form} />}
+            {step === 2 && (
+              <MeasurementsStep
+                form={form}
+                ui={measureUi}
+                hasSaved={!!user?.height}
+              />
+            )}
+            {step === 3 && <ExperienceStep form={form} />}
+            {step === 4 && <GoalStep form={form} />}
+            {step === 5 && <DaysStep form={form} />}
+            {step === 6 && <TimeStep form={form} />}
           </StepContainer>
         </ScrollView>
 
-        <View style={styles.footer}>
-          <View style={styles.buttonRow}>
-            {step > 1 && (
-              <Button
-                title={t("signup.back")}
-                style={{ flex: 1, marginEnd: 15 }}
-                onPress={prevStep}
-                variant="outline"
-              />
-            )}
-
-            <Button
-              title={
-                step === totalSteps ? t("signup.finish") : t("signup.continue")
-              }
-              style={{ flex: 1 }}
-              onPress={nextStep}
-            />
-          </View>
-        </View>
+        {/* Back lives in the header now, so the footer has one clear action. */}
+        <SignupFooter
+          form={form}
+          step={step}
+          total={totalSteps}
+          onNext={nextStep}
+          continueLabel={t("signup.continue")}
+          finishLabel={t("signup.finish")}
+        />
       </KeyboardAvoidingView>
 
       <Modal
@@ -804,6 +710,13 @@ export default function Signup() {
           </View>
         </View>
       </Modal>
+
+      <NotificationPrimer
+        visible={primerVisible}
+        reminderLabel={reminderLabel}
+        onAllow={onPrimerAllow}
+        onSkip={onPrimerSkip}
+      />
     </SafeAreaView>
   );
 }
@@ -840,29 +753,52 @@ const styles = StyleSheet.create({
     height: "100%",
     backgroundColor: colors.primary,
   },
+  formNote: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginHorizontal: 20,
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: colors.primary + "12",
+  },
+  formNoteText: {
+    flex: 1,
+    fontFamily: "OpenSans_500Medium",
+    fontSize: 12,
+    color: colors.text,
+    lineHeight: 17,
+  },
   content: {
     flex: 1,
   },
   scrollContent: {
-    padding: 20,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 28,
   },
   stepContainer: {
     flex: 1,
   },
   stepTitle: {
     fontSize: 24,
-    fontFamily: "OpenSans_700Bold",
+    fontFamily: "OpenSans_800ExtraBold",
     color: colors.text,
-    marginBottom: 8,
+    letterSpacing: -0.4,
+    marginBottom: 4,
   },
+  injuryTitle: { fontSize: 20, marginTop: 26 },
   stepSubtitle: {
-    fontSize: 14,
-    fontFamily: "OpenSans_400Regular",
+    fontSize: 13.5,
+    fontFamily: "OpenSans_500Medium",
     color: colors.textLight,
-    marginBottom: 10,
+    lineHeight: 19,
+    marginBottom: 18,
   },
   optionsContainer: {
-    marginTop: 8,
+    marginTop: 0,
   },
   input: {
     backgroundColor: colors.background,
@@ -905,8 +841,8 @@ const styles = StyleSheet.create({
   },
 
   inputMargin: {
-    marginTop: 15,
-    marginBottom: 5,
+    marginTop: 18,
+    marginBottom: 18,
   },
   dayButtonSelected: {
     borderColor: colors.primary,
@@ -975,7 +911,7 @@ const styles = StyleSheet.create({
 
   successCard: {
     width: "100%",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     borderRadius: 24,
     paddingHorizontal: 22,
     paddingVertical: 28,

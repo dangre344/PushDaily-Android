@@ -1,8 +1,15 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Audio } from "expo-av";
+import { useFocusEffect } from "expo-router";
 import * as Speech from "expo-speech";
+import { coachVoice } from "../../../constants/coachVoice";
+import { getWorkoutSettings } from "../../../constants/workoutSettings";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useIsFocused } from "@react-navigation/native";
 import {
+  AppState,
   Animated,
+  Dimensions,
   Easing,
   Image,
   Modal,
@@ -13,11 +20,41 @@ import {
   View,
 } from "react-native";
 import Ionicons from "react-native-vector-icons/Ionicons";
+import ExerciseVideoPlayer, {
+  hasExerciseVideo,
+} from "../../../components/workout/ExerciseVideoPlayer";
 import { colors } from "../../../constants/colors";
 import { Logger } from "../../../constants/Logger";
 import { scaling } from "../../../constants/useScaling";
 
 const { scaleHeight, scaleWidth, moderateScale } = scaling();
+
+// The speaker choice outlives this component: it remounts for every exercise,
+// so muting used to reset on the next one. Kept for the session (module
+// variable) and across launches (AsyncStorage).
+const K_VOICE_MUTED = "workout_voice_muted";
+let sessionVoiceMuted = null; // null = not loaded yet
+AsyncStorage.getItem(K_VOICE_MUTED)
+  .then((v) => {
+    if (sessionVoiceMuted === null) sessionVoiceMuted = v === "true";
+  })
+  .catch(() => {});
+
+/**
+ * Called when a workout opens. Sound is ON for every new workout; only the
+ * "Always mute" setting starts it silent. Muting with the speaker button
+ * lasts for the rest of that workout only.
+ */
+export const applyAlwaysMute = () => {
+  sessionVoiceMuted = !!getWorkoutSettings().alwaysMute;
+};
+
+// Exercise videos are square: show them in a square box (full width), capped
+// so the timer/controls stay on screen on short phones. The videos' own
+// background is #F5F5F5 — the box matches it.
+const SCREEN = Dimensions.get("window");
+const VIDEO_BOX = Math.round(Math.min(SCREEN.width, SCREEN.height * 0.46));
+const VIDEO_BG = colors.screen;
 
 export default function CurrentWorkout({
   workout,
@@ -28,15 +65,20 @@ export default function CurrentWorkout({
 }) {
   const timerRef = useRef(null);
   const soundRef = useRef(null);
+  const pulseLoopRef = useRef(null); // the timer's breathing animation
   const isActive = useRef(true);
 
-  const fadeAnim = useRef(new Animated.Value(0)).current;
-  const slideUpAnim = useRef(new Animated.Value(50)).current;
   const imageScale = useRef(new Animated.Value(1)).current;
   const timerPulse = useRef(new Animated.Value(1)).current;
 
   const isTimedWorkout = !!workout?.time;
   const isRepsWorkout = !!workout?.reps;
+  // Pause the exercise video while this screen isn't visible.
+  const isFocused = useIsFocused();
+  // Looping exercise video when the exercise has one, else its photo.
+  const [failedVideo, setFailedVideo] = useState(null);
+  const hasVideo =
+    hasExerciseVideo(workout?.video) && failedVideo !== workout?.video;
 
   const getWorkoutSeconds = useCallback(() => {
     if (!workout?.time) return 0;
@@ -63,8 +105,18 @@ export default function CurrentWorkout({
   });
 
   const [isTimerActive, setIsTimerActive] = useState(false);
+  // Set when a blur paused the timer / interrupted the voice.
+  const pausedByBlurRef = useRef(false);
+  const wasSpeakingRef = useRef(false);
   const [showStepsModal, setShowStepsModal] = useState(false);
-  const [isVoiceMuted, setIsVoiceMuted] = useState(false);
+  const [isVoiceMuted, setIsVoiceMuted] = useState(!!sessionVoiceMuted);
+  // Every speech/sound decision reads THIS, not the state: the voice sequence
+  // and the countdown are long-lived callbacks that would otherwise keep the
+  // value from when they started (muting mid-intro kept talking; unmuting did
+  // nothing; muting mid-countdown kept counting out loud).
+  const mutedRef = useRef(!!sessionVoiceMuted);
+  // True once the intro has finished, so unmuting knows whether to add a cue.
+  const introDoneRef = useRef(false);
 
   const delay = useCallback(
     (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -97,7 +149,8 @@ export default function CurrentWorkout({
   }, [timerPulse]);
 
   const startTimerPulse = useCallback(() => {
-    Animated.loop(
+    pulseLoopRef.current?.stop();
+    pulseLoopRef.current = Animated.loop(
       Animated.sequence([
         Animated.timing(timerPulse, {
           toValue: 1.05,
@@ -112,7 +165,8 @@ export default function CurrentWorkout({
           useNativeDriver: true,
         }),
       ]),
-    ).start();
+    );
+    pulseLoopRef.current.start();
   }, [timerPulse]);
 
   const startTimer = useCallback(() => {
@@ -143,19 +197,21 @@ export default function CurrentWorkout({
           setIsTimerActive(false);
           playTimerComplete();
 
-          if (!isVoiceMuted && isActive.current) {
-            Speech.speak("Time's up! Moving to the next exercise.", {
-              language: "en-US",
-              pitch: 1.1,
-              rate: 0.8,
-              onDone: () => {
-                Logger.log("isActive.current--->" + isActive.current);
-                Logger.log("onNext--->" + onNext);
-                if (isActive.current && onNext) {
-                  onNext();
-                }
-              },
-            });
+          if (!mutedRef.current && isActive.current) {
+            Speech.speak(
+              "Time's up! Moving to the next exercise.",
+              coachVoice({
+                pitch: 1.1,
+                rate: 0.8,
+                onDone: () => {
+                  Logger.log("isActive.current--->" + isActive.current);
+                  Logger.log("onNext--->" + onNext);
+                  if (isActive.current && onNext) {
+                    onNext();
+                  }
+                },
+              }),
+            );
           } else if (isActive.current && onNext) {
             Logger.log("isActive.current--onNext->" + isActive.current);
             Logger.log("onNext--->" + onNext);
@@ -166,78 +222,77 @@ export default function CurrentWorkout({
         }
 
         if (
-          !isVoiceMuted &&
+          !mutedRef.current &&
           isActive.current &&
           (prev === 10 || prev === 5 || prev === 3 || prev === 2 || prev === 1)
         ) {
           const timeText = `${prev} second${prev > 1 ? "s" : ""} remaining`;
 
-          Speech.speak(timeText, {
-            language: "en-US",
-            pitch: prev <= 3 ? 1.2 : 1.0,
-            rate: 0.8,
-          });
+          Speech.speak(
+            timeText,
+            coachVoice({
+              pitch: prev <= 3 ? 1.2 : 1.0,
+              rate: 0.8,
+            }),
+          );
         }
 
         return prev - 1;
       });
     }, 1000);
-  }, [workout?.time, isVoiceMuted, onNext, playTimerComplete]);
+  }, [workout?.time, onNext, playTimerComplete]);
 
-  const playSoundFromAssets = useCallback(
-    async (soundFileName) => {
-      if (isVoiceMuted || !isActive.current) return;
+  const playSoundFromAssets = useCallback(async (soundFileName) => {
+    if (mutedRef.current || !isActive.current) return;
 
-      try {
-        const soundFiles = {
-          "workout_start.mp3": require("../../../assets/mp3/refree.mp3"),
-        };
+    try {
+      const soundFiles = {
+        "workout_start.mp3": require("../../../assets/mp3/refree.mp3"),
+      };
 
-        if (soundRef.current) {
-          try {
-            await soundRef.current.unloadAsync();
-          } catch (e) {}
-        }
-
-        return new Promise(async (resolve, reject) => {
-          try {
-            const { sound } = await Audio.Sound.createAsync(
-              soundFiles[soundFileName] || soundFiles["workout_start.mp3"],
-              { shouldPlay: true },
-            );
-
-            soundRef.current = sound;
-
-            sound.setOnPlaybackStatusUpdate(async (status) => {
-              if (!status.isLoaded) return;
-
-              if (status.didJustFinish) {
-                try {
-                  await sound.unloadAsync();
-                } catch (e) {}
-
-                soundRef.current = null;
-                resolve();
-              }
-            });
-          } catch (error) {
-            reject(error);
-          }
-        });
-      } catch (error) {
-        console.error(`Error playing sound ${soundFileName}:`, error);
+      if (soundRef.current) {
+        try {
+          await soundRef.current.unloadAsync();
+        } catch (e) {}
       }
-    },
-    [isVoiceMuted],
-  );
 
-  const speakText = useCallback(
-    (text) => {
-      if (isVoiceMuted || !isActive.current) return Promise.resolve();
+      return new Promise(async (resolve, reject) => {
+        try {
+          const { sound } = await Audio.Sound.createAsync(
+            soundFiles[soundFileName] || soundFiles["workout_start.mp3"],
+            { shouldPlay: true },
+          );
 
-      return new Promise((resolve, reject) => {
-        Speech.speak(text, {
-          language: "en-US",
+          soundRef.current = sound;
+
+          sound.setOnPlaybackStatusUpdate(async (status) => {
+            if (!status.isLoaded) return;
+
+            if (status.didJustFinish) {
+              try {
+                await sound.unloadAsync();
+              } catch (e) {}
+
+              soundRef.current = null;
+              resolve();
+            }
+          });
+        } catch (error) {
+          reject(error);
+        }
+      });
+    } catch (error) {
+      console.error(`Error playing sound ${soundFileName}:`, error);
+    }
+  }, []);
+
+  const speakText = useCallback((text) => {
+    if (mutedRef.current || !isActive.current) return Promise.resolve();
+
+    return new Promise((resolve, reject) => {
+      Speech.speak(
+        text,
+        coachVoice({
           pitch: 1.0,
           rate: 0.8,
           onDone: () => {
@@ -249,14 +304,17 @@ export default function CurrentWorkout({
           onError: (error) => {
             if (isActive.current) reject(error);
           },
-        });
-      });
-    },
-    [isVoiceMuted],
-  );
+        }),
+      );
+    });
+  }, []);
 
+  // Runs for every exercise, muted or not: speakText/beep are no-ops while
+  // muted, but the timer for a timed exercise must start either way (it used
+  // to never start if the user was muted).
   const startVoiceInstructions = useCallback(async () => {
-    if (!isActive.current || isVoiceMuted) return;
+    if (!isActive.current) return;
+    introDoneRef.current = false;
 
     try {
       const introText = `Starting ${workout.name}. You need to perform ${
@@ -268,21 +326,26 @@ export default function CurrentWorkout({
       await speakText(introText);
       await delay(1000);
 
-      const stepsText = workout.steps
+      const settings = getWorkoutSettings();
+      // Coach tips off → skip reading the steps aloud.
+      const stepsText = (settings.coachTips ? workout.steps ?? [] : [])
         .map((step, stepIndex) => `Step ${stepIndex + 1}: ${step}`)
         .join(". ");
 
-      await speakText(stepsText);
-      await delay(500);
+      if (stepsText) {
+        await speakText(stepsText);
+        await delay(500);
+      }
 
       if (workout.time) {
         const timerText = `Hold this position for ${workout.time}. The timer starts now.`;
         await speakText(timerText);
 
-        if (!isVoiceMuted && isActive.current) {
+        if (!mutedRef.current && isActive.current) {
           await playSoundFromAssets("workout_start.mp3");
         }
 
+        introDoneRef.current = true;
         if (isActive.current) {
           startTimer();
           startTimerPulse();
@@ -291,10 +354,11 @@ export default function CurrentWorkout({
         const readyText = `Get ready to start. Complete ${workout.reps} repetitions. Begin when you hear the beep.`;
         await speakText(readyText);
 
-        if (!isVoiceMuted && isActive.current) {
+        if (!mutedRef.current && isActive.current) {
           await playSoundFromAssets("workout_start.mp3");
         }
 
+        introDoneRef.current = true;
         setIsTimerActive(false);
       }
     } catch (error) {
@@ -302,7 +366,6 @@ export default function CurrentWorkout({
     }
   }, [
     workout,
-    isVoiceMuted,
     speakText,
     playSoundFromAssets,
     delay,
@@ -311,14 +374,32 @@ export default function CurrentWorkout({
   ]);
 
   const toggleVoiceMute = useCallback(() => {
-    if (isVoiceMuted) {
-      setIsVoiceMuted(false);
-      startVoiceInstructions();
-    } else {
-      setIsVoiceMuted(true);
+    const muting = !mutedRef.current;
+    mutedRef.current = muting;
+    sessionVoiceMuted = muting;
+    setIsVoiceMuted(muting);
+    AsyncStorage.setItem(K_VOICE_MUTED, String(muting)).catch(() => {});
+
+    if (muting) {
+      // Silence everything now: the current sentence and the start beep.
       Speech.stop();
+      soundRef.current?.stopAsync?.().catch(() => {});
+      return;
     }
-  }, [isVoiceMuted, startVoiceInstructions]);
+
+    // Unmuted. If the intro is still running it simply carries on out loud
+    // from its next line. If it has finished, give one short cue instead of
+    // replaying the whole intro (or restarting the timer).
+    if (introDoneRef.current && isActive.current) {
+      const cue = workout?.time
+        ? timeLeft > 0
+          ? `${timeLeft} seconds left. Keep going!`
+          : "Keep going!"
+        : `${workout?.name || "Keep going"}. ${workout?.reps ? `${workout.reps} reps. ` : ""}You've got this!`;
+      Speech.stop();
+      Speech.speak(cue, coachVoice({ rate: 0.9 }));
+    }
+  }, [workout?.time, workout?.name, workout?.reps, timeLeft]);
 
   const formatTime = useCallback((seconds) => {
     const safeSeconds = Number(seconds) || 0;
@@ -352,24 +433,8 @@ export default function CurrentWorkout({
 
     Logger.log(`CurrentWorkout ${workout.name} mounted`);
 
-    Animated.parallel([
-      Animated.timing(fadeAnim, {
-        toValue: 1,
-        duration: 600,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(slideUpAnim, {
-        toValue: 0,
-        duration: 600,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    ]).start();
-
-    if (!isVoiceMuted) {
-      startVoiceInstructions();
-    }
+    // Always: silent when muted, but it is also what starts a timed exercise.
+    startVoiceInstructions();
 
     return () => {
       Logger.log(`CurrentWorkout ${workout.name} unmounting, cleaning up...`);
@@ -382,6 +447,10 @@ export default function CurrentWorkout({
         clearInterval(timerRef.current);
         timerRef.current = null;
       }
+
+      // An endless loop keeps running after its view is gone unless stopped.
+      pulseLoopRef.current?.stop();
+      pulseLoopRef.current = null;
 
       const unloadSound = async () => {
         if (soundRef.current) {
@@ -414,21 +483,58 @@ export default function CurrentWorkout({
     }
   }, [workout, getWorkoutSeconds]);
 
-  useEffect(() => {
-    const handleAppStateChange = (nextAppState) => {
-      if (nextAppState !== "active" && isActive.current) {
-        Speech.stop();
+  // ── Leaving the screen (e.g. tapping Jack to open the chat) ──────────────
+  // Silence the coach and freeze the countdown, then pick both back up on
+  // return. expo-speech has no working pause() on Android, so the cue is
+  // re-spoken rather than resumed mid-sentence.
+  useFocusEffect(
+    useCallback(() => {
+      isActive.current = true;
+      // Re-announce where we are so the user isn't dropped back into silence.
+      if (!mutedRef.current && wasSpeakingRef.current) {
+        wasSpeakingRef.current = false;
+        Speech.speak(
+          `Resuming. ${workout?.name || "Keep going"}.`,
+          coachVoice(),
+        );
       }
-    };
+      if (pausedByBlurRef.current) {
+        pausedByBlurRef.current = false;
+        startTimer();
+      }
 
-    return () => {};
+      return () => {
+        // Blur: stop the voice and stop the clock.
+        Speech.isSpeakingAsync()
+          .then((speaking) => {
+            wasSpeakingRef.current = speaking;
+          })
+          .catch(() => {});
+        Speech.stop();
+
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+          pausedByBlurRef.current = true;
+          setIsTimerActive(false);
+        }
+      };
+    }, [workout?.name, startTimer]),
+  );
+
+  // Backgrounding the whole app should silence it too.
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (next) => {
+      if (next !== "active") Speech.stop();
+    });
+    return () => sub.remove();
   }, []);
 
   useEffect(() => {
-    if (showStepsModal && !isVoiceMuted) {
+    if (showStepsModal && !mutedRef.current) {
       Speech.stop();
     }
-  }, [showStepsModal, isVoiceMuted]);
+  }, [showStepsModal]);
 
   return (
     <View style={styles.container}>
@@ -440,30 +546,50 @@ export default function CurrentWorkout({
           style={[
             styles.imageContainer,
             {
-              opacity: fadeAnim,
-              transform: [{ translateY: slideUpAnim }],
-              height: isTimedWorkout ? scaleHeight(300) : scaleHeight(400),
+              height: hasVideo
+                ? VIDEO_BOX
+                : isTimedWorkout
+                  ? scaleHeight(300)
+                  : scaleHeight(400),
             },
+            hasVideo && { backgroundColor: VIDEO_BG },
           ]}
         >
-          <Animated.Image
-            source={{ uri: workout.image }}
-            style={[
-              styles.exerciseImage,
-              {
-                transform: [{ scale: imageScale }],
-              },
-            ]}
-            resizeMode="cover"
-          />
-
-          <View style={styles.imageGradient}>
-            <Image
-              source={workout?.photo}
-              style={styles.exerciseImage}
-              resizeMode="contain"
+          {hasVideo ? (
+            // Looping exercise video; the photo is the fallback for exercises
+            // that don't have one, or whose clip can't play on this phone.
+            <ExerciseVideoPlayer
+              slug={workout.video}
+              playing={isFocused}
+              onError={(e) => {
+                Logger.warn("[Workout] Video failed:", workout.video, e);
+                setFailedVideo(workout.video);
+              }}
             />
-          </View>
+          ) : (
+            <>
+              {workout.image ? (
+              <Animated.Image
+                source={{ uri: workout.image }}
+                style={[
+                  styles.exerciseImage,
+                  {
+                    transform: [{ scale: imageScale }],
+                  },
+                ]}
+                resizeMode="cover"
+              />
+              ) : null}
+
+              <View style={styles.imageGradient}>
+                <Image
+                  source={workout?.photo}
+                  style={styles.exerciseImage}
+                  resizeMode="contain"
+                />
+              </View>
+            </>
+          )}
 
           <TouchableOpacity
             style={styles.muteButton}
@@ -490,15 +616,7 @@ export default function CurrentWorkout({
           </TouchableOpacity>
         </Animated.View>
 
-        <Animated.View
-          style={[
-            styles.infoContainer,
-            {
-              opacity: fadeAnim,
-              transform: [{ translateY: slideUpAnim }],
-            },
-          ]}
-        >
+        <Animated.View style={styles.infoContainer}>
           <View style={styles.titleContainer}>
             <Text style={styles.exerciseName}>
               {isRepsWorkout
@@ -579,13 +697,17 @@ export default function CurrentWorkout({
             </Animated.View>
           )}
 
-          <View style={styles.tagsContainer}>
-            {workout.focus.map((muscle, muscleIndex) => (
-              <View key={muscleIndex} style={styles.tag}>
-                <Text style={styles.tagText}>{muscle}</Text>
-              </View>
-            ))}
-          </View>
+          {/* Some exercises (e.g. the Glutes and Posture Correction plans)
+              have no muscle list in the data. */}
+          {workout.focus?.length > 0 && (
+            <View style={styles.tagsContainer}>
+              {workout.focus.map((muscle, muscleIndex) => (
+                <View key={muscleIndex} style={styles.tag}>
+                  <Text style={styles.tagText}>{muscle}</Text>
+                </View>
+              ))}
+            </View>
+          )}
         </Animated.View>
       </ScrollView>
 
@@ -606,7 +728,7 @@ export default function CurrentWorkout({
             </View>
 
             <ScrollView style={styles.modalBody}>
-              {workout.steps.map((step, stepIndex) => (
+              {workout.steps?.map((step, stepIndex) => (
                 <View key={stepIndex} style={styles.stepItem}>
                   <View style={styles.stepNumber}>
                     <Text style={styles.stepNumberText}>{stepIndex + 1}</Text>
@@ -633,11 +755,6 @@ export default function CurrentWorkout({
                   ))}
                 </View>
               )}
-
-              <TouchableOpacity style={styles.videoButton}>
-                <Ionicons name="play-circle" size={28} color={colors.white} />
-                <Text style={styles.videoButtonText}>Watch Video Tutorial</Text>
-              </TouchableOpacity>
             </ScrollView>
           </View>
         </View>
@@ -649,7 +766,7 @@ export default function CurrentWorkout({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#F8FAFC",
+    backgroundColor: colors.screen,
   },
   scrollContent: {
     flexGrow: 1,
@@ -661,7 +778,7 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 40,
     borderBottomRightRadius: 40,
     overflow: "hidden",
-    backgroundColor: "#fff",
+    backgroundColor: colors.card,
   },
   exerciseImage: {
     width: "100%",
@@ -727,7 +844,7 @@ const styles = StyleSheet.create({
   exerciseName: {
     fontFamily: "OpenSans_700Bold",
     fontSize: moderateScale(20),
-    color: "#1E293B",
+    color: colors.textStrong,
     marginBottom: 8,
   },
   repsContainer: {
@@ -748,7 +865,7 @@ const styles = StyleSheet.create({
     marginBottom: 30,
   },
   tag: {
-    backgroundColor: colors.white,
+    backgroundColor: colors.card,
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 20,
@@ -759,7 +876,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   timerContainer: {
-    backgroundColor: colors.white,
+    backgroundColor: colors.card,
     borderRadius: 28,
     padding: 22,
     marginBottom: 28,
@@ -795,14 +912,14 @@ const styles = StyleSheet.create({
   timerLabel: {
     fontSize: scaling().moderateScale(14),
     fontFamily: "OpenSans_700Bold",
-    color: "#1E293B",
+    color: colors.textStrong,
   },
 
   timerSubLabel: {
     marginTop: 2,
     fontSize: scaling().moderateScale(13),
     fontFamily: "OpenSans_400Regular",
-    color: "#64748B",
+    color: colors.textMuted,
   },
 
   timerDisplay: {
@@ -826,7 +943,7 @@ const styles = StyleSheet.create({
     width: "100%",
     height: scaleHeight(8),
     borderRadius: 20,
-    backgroundColor: "#E5E7EB",
+    backgroundColor: colors.track,
     overflow: "hidden",
     marginBottom: 16,
   },
@@ -841,7 +958,7 @@ const styles = StyleSheet.create({
     alignSelf: "center",
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#F8FAFC",
+    backgroundColor: colors.screen,
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 999,
@@ -864,11 +981,11 @@ const styles = StyleSheet.create({
 
   statusText: {
     fontSize: 13,
-    color: "#475569",
+    color: colors.textMuted,
     fontFamily: "OpenSans_600SemiBold",
   },
   instructionsContainer: {
-    backgroundColor: "white",
+    backgroundColor: colors.card,
     borderRadius: 24,
     padding: 24,
     shadowColor: "#000",
@@ -880,7 +997,7 @@ const styles = StyleSheet.create({
   instructionsTitle: {
     fontSize: 20,
     fontWeight: "700",
-    color: "#1E293B",
+    color: colors.textStrong,
     marginBottom: 20,
   },
   instructionsList: {
@@ -908,7 +1025,7 @@ const styles = StyleSheet.create({
   instructionText: {
     flex: 1,
     fontSize: 16,
-    color: "#475569",
+    color: colors.textMuted,
     lineHeight: 24,
   },
   nextButtonContainer: {
@@ -918,7 +1035,7 @@ const styles = StyleSheet.create({
     right: 0,
     padding: 20,
     paddingBottom: 40,
-    backgroundColor: "white",
+    backgroundColor: colors.card,
     borderTopLeftRadius: 30,
     borderTopRightRadius: 30,
     shadowColor: "#000",
@@ -952,7 +1069,7 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
   },
   modalContent: {
-    backgroundColor: "white",
+    backgroundColor: colors.card,
     borderTopLeftRadius: 30,
     borderTopRightRadius: 30,
     maxHeight: scaleHeight(600),
@@ -963,12 +1080,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     padding: 24,
     borderBottomWidth: 1,
-    borderBottomColor: "#E2E8F0",
+    borderBottomColor: colors.hairline,
   },
   modalTitle: {
     fontSize: 24,
     fontFamily: "OpenSans_700Bold",
-    color: "#1E293B",
+    color: colors.textStrong,
   },
   modalBody: {
     padding: 24,
@@ -997,19 +1114,19 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 16,
     fontFamily: "OpenSans_400Regular",
-    color: "#475569",
+    color: colors.textMuted,
     lineHeight: 24,
   },
   tipsContainer: {
     marginTop: 24,
     paddingTop: 24,
     borderTopWidth: 1,
-    borderTopColor: "#E2E8F0",
+    borderTopColor: colors.hairline,
   },
   tipsTitle: {
     fontSize: 20,
     fontWeight: "700",
-    color: "#1E293B",
+    color: colors.textStrong,
     marginBottom: 16,
   },
   tipItem: {
@@ -1026,20 +1143,5 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontFamily: "OpenSans_400Regular",
     color: colors.white,
-  },
-  videoButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 12,
-    backgroundColor: colors.gradient2,
-    padding: 20,
-    borderRadius: 20,
-    marginTop: 24,
-  },
-  videoButtonText: {
-    color: colors.white,
-    fontSize: 16,
-    fontFamily: "OpenSans_600SemiBold",
   },
 });

@@ -1,4 +1,5 @@
 import { Mixpanel } from "mixpanel-react-native";
+import { mirrorEvent, mirrorScreen, setAnalyticsUser } from "./analytics";
 import { Logger } from "./Logger";
 import { isScreenTrackingEnabled } from "./remoteConfig";
 
@@ -15,8 +16,12 @@ export const mixpanel = new Mixpanel(
 
 let isMixpanelReady = false;
 
+// Debug builds (Metro / dev client) never send anything to Mixpanel, so test
+// taps don't pollute the real numbers. Events are only logged to the console.
+export const MIXPANEL_ENABLED = !__DEV__;
+
 export const initMixpanel = async () => {
-  if (isMixpanelReady) return;
+  if (!MIXPANEL_ENABLED || isMixpanelReady) return;
 
   try {
     await mixpanel.init();
@@ -26,17 +31,37 @@ export const initMixpanel = async () => {
   }
 };
 
-// Ensures init() has run before any call that touches the SDK.
+// Ensures init() has run before any call that touches the SDK. Resolves
+// false in debug builds: callers then return without touching the SDK.
 const ensureReady = async () => {
+  if (!MIXPANEL_ENABLED) return false;
   if (!isMixpanelReady) await initMixpanel();
+  return true;
+};
+
+// On every event, so any funnel can be split by free / trial / paying users.
+// Lazy: constants/pro.js also reports to this file.
+const proProps = () => {
+  try {
+    const s = require("./pro").getProStatus();
+    return { is_pro: !!s?.active, pro_trial: !!(s?.active && s.trial), pro_plan: s?.active ? s.product || "unknown" : "free" };
+  } catch {
+    return {};
+  }
 };
 
 // ─── Core event tracking ─────────────────────────────────────────────────────
 export const trackEvent = async (eventName, properties = {}) => {
+  const pro = proProps(); // as it was when the event happened
+  mirrorEvent(eventName, { ...pro, ...properties }); // Firebase Analytics
   try {
-    await ensureReady();
+    if (!(await ensureReady())) {
+      Logger.log("[Mixpanel · debug, not sent]", eventName, properties);
+      return;
+    }
 
     mixpanel.track(eventName, {
+      ...pro,
       ...properties,
       app_source: "PushDaily",
       tracked_at: new Date().toISOString(),
@@ -50,17 +75,23 @@ export const trackEvent = async (eventName, properties = {}) => {
 
 // ─── Screen / journey tracking (gated by Firebase Remote Config) ─────────────
 /**
- * Sends a "Screen Viewed" event — but ONLY when the `enable_screen_tracking`
+ * Sends a "Screen Viewed" event for Pro members, and for everyone else when the `enable_screen_tracking`
  * Remote Config flag is true. This lets us follow the full user journey for
  * smaller traffic and instantly switch it off (from the Firebase console) when
  * traffic spikes would flood Mixpanel with events.
  */
+let lastScreen = null;
 export const trackScreen = async (screenName, properties = {}) => {
-  if (!isScreenTrackingEnabled()) return; // flag off → no event, no cost
   if (!screenName) return;
+  const previous = lastScreen;
+  lastScreen = screenName;
+  mirrorScreen(screenName, previous); // Firebase is free: always sent
+  // Flag off → no event, no cost. Pro members are few and always followed.
+  if (!isScreenTrackingEnabled() && !proProps().is_pro) return;
 
   await trackEvent("Screen Viewed", {
     screen: screenName,
+    previous_screen: previous,
     ...properties,
   });
 };
@@ -73,8 +104,9 @@ export const trackScreen = async (screenName, properties = {}) => {
  * their distinct id.
  */
 export const registerUser = async (userId, profile = {}) => {
+  setAnalyticsUser(userId); // Firebase gets the random ID only, no profile
   try {
-    await ensureReady();
+    if (!(await ensureReady())) return;
 
     const id = String(userId);
     mixpanel.identify(id);
@@ -110,8 +142,9 @@ export const registerUser = async (userId, profile = {}) => {
  * app launch when we already know who the user is.
  */
 export const identifyUser = async (userId, properties = {}) => {
+  setAnalyticsUser(userId);
   try {
-    await ensureReady();
+    if (!(await ensureReady())) return;
 
     mixpanel.identify(String(userId));
     if (Object.keys(properties).length > 0) {
@@ -125,7 +158,7 @@ export const identifyUser = async (userId, properties = {}) => {
 // Sets / updates arbitrary properties on the current user's People profile.
 export const setUserProperties = async (properties = {}) => {
   try {
-    await ensureReady();
+    if (!(await ensureReady())) return;
     mixpanel.getPeople().set(properties);
     mixpanel.flush();
   } catch (error) {
@@ -133,10 +166,38 @@ export const setUserProperties = async (properties = {}) => {
   }
 };
 
+/**
+ * Sets profile properties only if they are not already set — first-touch
+ * attribution must survive later profile edits, so it never overwrites.
+ */
+export const setUserPropertiesOnce = async (properties = {}) => {
+  try {
+    if (!(await ensureReady())) return;
+    mixpanel.getPeople().setOnce(properties);
+    mixpanel.flush();
+  } catch (error) {
+    Logger.log("Mixpanel setUserPropertiesOnce error:", String(error));
+  }
+};
+
+/**
+ * Attaches properties to EVERY event this device sends from now on, without
+ * overwriting values already registered. Used for install attribution, so a
+ * workout logged months later still carries utm_source.
+ */
+export const registerSuperPropertiesOnce = async (properties = {}) => {
+  try {
+    if (!(await ensureReady())) return;
+    mixpanel.registerSuperPropertiesOnce(properties);
+  } catch (error) {
+    Logger.log("Mixpanel registerSuperPropertiesOnce error:", String(error));
+  }
+};
+
 // Increments a numeric People property (e.g. total workouts, total calories).
 export const incrementUserProperty = async (property, value = 1) => {
   try {
-    await ensureReady();
+    if (!(await ensureReady())) return;
     mixpanel.getPeople().increment(property, value);
     mixpanel.flush();
   } catch (error) {
@@ -145,8 +206,9 @@ export const incrementUserProperty = async (property, value = 1) => {
 };
 
 export const resetMixpanel = async () => {
+  setAnalyticsUser(null);
   try {
-    await ensureReady();
+    if (!(await ensureReady())) return;
     mixpanel.reset();
   } catch (error) {
     Logger.log("Mixpanel reset error:", String(error));

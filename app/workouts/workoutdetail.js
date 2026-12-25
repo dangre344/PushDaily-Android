@@ -1,9 +1,10 @@
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
+  BackHandler,
   Modal,
   ScrollView,
   StyleSheet,
@@ -12,18 +13,35 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { preloadExerciseVideo } from "../../components/workout/ExerciseVideoPlayer";
+import { prepareCoachVoice } from "../../constants/coachVoice";
+import { preloadExercisePhoto } from "../../components/workout/exercisePhotos";
+import { logWorkoutCompleted } from "../../constants/analytics";
 import { colors } from "../../constants/colors";
-import { workoutListGlobal } from "../../constants/Constants";
+import { findPlan } from "../../constants/customWorkouts";
+import { trackEvent } from "../../constants/mixpanel";
+import { workoutType } from "../../constants/workoutType";
+import { successHaptic, tapHaptic } from "../../constants/haptics";
 import { Logger } from "../../constants/Logger";
 import { useUser } from "../../constants/UserContext";
 import { scaling } from "../../constants/useScaling";
 import {
   getAllWorkouts,
+  getCurrentStreak,
   initDB,
   insertMultipleWorkouts,
 } from "../../offlinedb/workoutdb";
+import { EXPRESSION_IMAGES, syncWidget } from "../../constants/widgetPromo";
+import { Image as ExpoImage } from "expo-image";
+import {
+  exercisePrefill,
+  setChatContext,
+} from "../../constants/chatContext";
+import { markProgramDay } from "../../constants/programs";
+import { canPlay } from "../../constants/proAccess";
+import { fromWidget } from "../../constants/launchSource";
 import CongratsScreen from "./Componenets/CongratsScreen";
-import CurrentWorkout from "./Componenets/CurrentWorkout";
+import CurrentWorkout, { applyAlwaysMute } from "./Componenets/CurrentWorkout";
 import NextWorkoutInfo from "./Componenets/NextWorkoutInfo";
 
 export default function WorkoutDetail() {
@@ -47,14 +65,24 @@ export default function WorkoutDetail() {
   // The original strict === comparison silently failed when the navigating
   // screen passed slightly different strings (e.g. "shoulder" vs "Shoulder"),
   // returning undefined and causing the save to be skipped with no UI feedback.
-  const workoutsListForBodyPart = workoutListGlobal.find(
-    (item) =>
-      Number(item.workoutId) === Number(bodyPartObj.id) &&
-      normalize(item.bodyPart) === normalize(bodyPartObj.name) &&
-      normalize(item.level) === normalize(bodyPartObj.level),
+  // Built-in plan, or a custom workout (level "Custom") — see customWorkouts.js.
+  // Memoised: a custom plan is rebuilt by toPlan(), and a new object every
+  // render would re-run effects that depend on it.
+  const workoutsListForBodyPart = useMemo(
+    () => findPlan(id, name, level),
+    [id, name, level],
   );
 
   const workouts = workoutsListForBodyPart;
+  // Decided once on entry: a link or notification can open a Pro workout
+  // directly, without the Start button's checks. Once in, a workout is never
+  // stopped half-way.
+  const [allowed] = useState(() => canPlay(workoutsListForBodyPart));
+  // Opened within 30 min of a home-screen widget tap (constants/launchSource.js).
+  const [widgetRun] = useState(fromWidget);
+  useEffect(() => {
+    if (!allowed) trackEvent("Pro Workout Blocked", { plan: workoutsListForBodyPart?.bodyPart || "" });
+  }, [allowed, workoutsListForBodyPart]);
   const totalCount = workouts?.workoutList?.length || 0;
 
   // ─── BUG FIX 6: Diagnostic log so we can debug silent failures in prod ───
@@ -80,11 +108,51 @@ export default function WorkoutDetail() {
   const [completedIndices, setCompletedIndices] = useState(new Set());
   const [loadingPage, setLoadingPage] = useState("play_workout");
 
+  // The first exercise has no rest screen before it to preload its clip, so
+  // start fetching it as soon as the plan is known.
+  const firstVideo = workouts?.workoutList?.[0]?.video;
+  useEffect(() => {
+    preloadExerciseVideo(firstVideo);
+  }, [firstVideo]);
+
+  // Pick the coach's deep voice before the first instruction is spoken.
+  useEffect(() => {
+    prepareCoachVoice();
+  }, []);
+  // Runs during this render, before the first exercise mounts and reads it.
+  useState(() => applyAlwaysMute());
+
+  // The rest screen after this exercise shows the next one's photo: decode it
+  // now so it's on screen the moment the rest starts.
+  const nextPhoto = workouts?.workoutList?.[index + 1]?.photo;
+  useEffect(() => {
+    preloadExercisePhoto(nextPhoto);
+  }, [nextPhoto]);
+
+  // Tell the floating trainer bubble which exercise is on screen, so tapping
+  // Jack opens the chat with a "how do I perform this?" question ready to send.
+  const currentExerciseName = workouts?.workoutList?.[index]?.name;
+  useEffect(() => {
+    if (currentExerciseName) {
+      setChatContext({
+        kind: "exercise",
+        title: currentExerciseName,
+        prefill: exercisePrefill(currentExerciseName),
+      });
+    }
+    return () => setChatContext(null); // plain chat everywhere else
+  }, [currentExerciseName]);
+
+  // When the user entered the workout — used to report total time on completion.
+  const startTimeRef = useRef(Date.now());
+
   // Controls whether CongratsScreen can render
   // "none"   → not finished yet
   // "saving" → DB insert in progress, show loader
   // "done"   → DB done, render CongratsScreen
   const [finishState, setFinishState] = useState("none");
+  // League + points from Congrats, shown in the header beside the back button.
+  const [league, setLeague] = useState(null);
 
   // ─── BUG FIX 1: Composite key for the save guard ─────────────────────────
   // The original guard used `workoutId` alone. But workoutId is shared across
@@ -102,6 +170,39 @@ export default function WorkoutDetail() {
       : null;
 
   const completedCount = completedIndices.size;
+
+  // What Jack says when they try to leave, by how far they've got.
+  const quitMood = (() => {
+    const first = (user?.name || "").trim().split(/\s+/)[0] || "champ";
+    const left = Math.max(totalCount - completedCount, 0);
+    const pct = totalCount > 0 ? completedCount / totalCount : 0;
+    if (completedCount === 0) {
+      return {
+        jack: "sad",
+        title: "Leaving already? 🥺",
+        message: "We haven't even warmed up! Just one exercise — I'll count every rep with you.",
+      };
+    }
+    if (pct >= 0.8) {
+      return {
+        jack: "wow",
+        title: `Only ${left} left, ${first}?! 😱`,
+        message: "You're SO close. Quitting now would hurt me more than leg day.",
+      };
+    }
+    if (pct >= 0.5) {
+      return {
+        jack: "think",
+        title: "Past halfway! Don't stop now 🔥",
+        message: `${completedCount} of ${totalCount} done. Finish strong and I'll throw you a mini party 🎉`,
+      };
+    }
+    return {
+      jack: "phone",
+      title: "Don't ghost me, " + first + " 💔",
+      message: `${completedCount} of ${totalCount} done. Leaving now is like walking out at the movie's intro 🍿`,
+    };
+  })();
 
   const workoutCompletedWorkouts =
     workouts?.workoutList?.filter((_, i) => completedIndices.has(i)) ?? [];
@@ -140,6 +241,19 @@ export default function WorkoutDetail() {
       return;
     }
 
+    // A beginner-plan day counts once at least half of it was done.
+    if (workouts?.program && (completedList?.length || 0) >= Math.ceil(totalCount * 0.5)) {
+      if (markProgramDay(workouts.program.key, workouts.program.day)) {
+        trackEvent("Beginner Plan Day Completed", {
+          plan: workouts.program.key,
+          day: workouts.program.day,
+          completed: completedList.length,
+          total: totalCount,
+          from_widget: widgetRun,
+        });
+      }
+    }
+
     setFinishState("saving");
 
     try {
@@ -162,12 +276,14 @@ export default function WorkoutDetail() {
 
       const completedWorkouts = completedList
         .filter((w) => w?.name)
+        // Custom workouts credit each exercise to the plan it came from, so
+        // stats, attendance and body-part balance stay correct.
         .map((w) => ({
-          workoutId: String(workouts.workoutId),
+          workoutId: String(w._srcWorkoutId ?? workouts.workoutId),
           calories: String(w.calories || 0),
           name: w.name,
-          bodyPart: workouts.bodyPart || "",
-          level: workouts.level || "",
+          bodyPart: w._srcBodyPart || workouts.bodyPart || "",
+          level: w._srcLevel || workouts.level || "",
         }));
 
       if (completedWorkouts.length === 0) {
@@ -190,11 +306,28 @@ export default function WorkoutDetail() {
       // (different level / body part) still save normally.
       lastSavedWorkoutKeyRef.current = currentKey;
 
+      // Conversion signal for Google Ads (imported from Firebase). Fired only
+      // after a real save, so skipped/duplicate finishes never count.
+      logWorkoutCompleted({
+        exercisesDone: completedWorkouts.length,
+        exercisesTotal: totalCount,
+        durationSec: (Date.now() - startTimeRef.current) / 1000,
+      });
+
       const allWorkouts = await getAllWorkouts();
       Logger.log(
         "Save successful. Total workouts in DB now:",
         allWorkouts.length,
       );
+
+      // Refresh the home-screen widget straight away — finishing a session is
+      // the moment the streak changes, and waiting for the user to open the
+      // Profile tab would leave Jack nagging someone who already trained.
+      syncWidget({
+        name: user?.name,
+        streak: await getCurrentStreak(),
+        daysSinceLast: 0, // they just finished one
+      });
     } catch (error) {
       Logger.log("Workout save failed:", error);
       // Don't update lastSavedWorkoutKeyRef on failure → allows retry on next attempt
@@ -217,11 +350,13 @@ export default function WorkoutDetail() {
     setIndex(nextIndex);
 
     if (nextIndex >= totalCount) {
+      successHaptic(); // whole workout done
       // Finished — compute completed list and save BEFORE showing congrats
       const completedList =
         workouts?.workoutList?.filter((_, i) => updatedCompleted.has(i)) ?? [];
       finishWorkoutAndSave(completedList);
     } else {
+      tapHaptic(); // exercise done → next
       setLoadingPage("next_workout");
     }
   };
@@ -255,6 +390,31 @@ export default function WorkoutDetail() {
   // Helper: are we on the finish flow?
   const isFinishing = index >= totalCount;
 
+  // The workout is already saved by the time Congrats shows, so there is nothing
+  // to "quit" — go straight back to the Workouts screen instead of asking.
+  const exitToWorkouts = () => {
+    // A beginner-plan day returns to its plan screen (it shows what's next).
+    if (workouts?.program) {
+      if (router.canGoBack()) router.back();
+      else router.replace({ pathname: "/discover/program", params: { key: workouts.program.key } });
+      return;
+    }
+    router.replace("/home");
+  };
+
+  // Android hardware back: mirror the header button in both states.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (isFinishing) {
+        exitToWorkouts();
+      } else {
+        setQuitModalVisible(true);
+      }
+      return true; // we handled it
+    });
+    return () => sub.remove();
+  }, [isFinishing]);
+
   // ─── Safety: if workout lookup failed entirely, render a fallback ────────
   // Without this, accessing `workouts.bodyPart` below would throw and crash
   // the screen with a red box, which is worse than a friendly message.
@@ -283,11 +443,41 @@ export default function WorkoutDetail() {
     );
   }
 
+  if (!allowed) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => (router.canGoBack() ? router.back() : router.replace("/home"))} activeOpacity={0.8} style={styles.backButton}>
+            <Ionicons name="arrow-back" size={scaling().moderateScale(24)} color={colors.primary} />
+          </TouchableOpacity>
+        </View>
+        <View style={styles.savingContainer}>
+          <Ionicons name="diamond" size={scaling().moderateScale(36)} color={colors.primary} />
+          <Text style={[styles.savingText, { marginTop: scaling().moderateScale(12) }]}>
+            This workout is part of Push Daily Pro.
+          </Text>
+          <TouchableOpacity
+            onPress={() => {
+              tapHaptic();
+              router.replace({ pathname: "/pro/paywall", params: { source: "workout_link" } });
+            }}
+            activeOpacity={0.85}
+            style={{ marginTop: scaling().moderateScale(16), backgroundColor: colors.primary, borderRadius: 999, paddingHorizontal: scaling().moderateScale(22), paddingVertical: scaling().moderateScale(11) }}
+          >
+            <Text style={{ color: "#FFFFFF", fontFamily: "OpenSans_700Bold", fontSize: scaling().moderateScale(14) }}>See Pro plans</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.container}>
       <Animated.View style={styles.header}>
         <TouchableOpacity
-          onPress={() => setQuitModalVisible(true)}
+          onPress={() =>
+            isFinishing ? exitToWorkouts() : setQuitModalVisible(true)
+          }
           activeOpacity={0.8}
           style={styles.backButton}
         >
@@ -298,16 +488,64 @@ export default function WorkoutDetail() {
           />
         </TouchableOpacity>
 
-        <View style={styles.headerCenter}>
-          <Text style={styles.headerTitle}>{workouts.bodyPart} Workout</Text>
-          <Text style={styles.headerSubtitle}>
-            {workouts.level} Level • {workouts.calories} kcal
-          </Text>
+        {/* Where you are, in one quiet line beside the back button (the old
+            count + progress bar took a whole row). */}
+        <View style={styles.headerCount}>
+          {isFinishing && finishState === "done" && league ? (
+            <View accessible accessibilityLabel={`${league.title} league, ${league.score} points${league.earned ? `, plus ${league.earned} today` : ""}${league.remaining > 0 ? `, ${league.remaining} to ${league.nextTitle}` : ""}`}>
+              <View style={styles.leagueRow}>
+                <Text style={styles.leagueEmoji}>{league.emoji}</Text>
+                <Text style={styles.leagueText} numberOfLines={1}>
+                  {league.title} <Text style={styles.headerCountNum}>{league.score}</Text>
+                </Text>
+                {league.earned > 0 ? (
+                  <View style={styles.leaguePill}>
+                    <Text style={styles.leaguePillText}>+{league.earned}</Text>
+                  </View>
+                ) : null}
+              </View>
+              <View style={styles.leagueTrack}>
+                <View style={[styles.leagueFill, { width: `${Math.max(league.percent, 4)}%` }]} />
+              </View>
+            </View>
+          ) : !isFinishing && totalCount > 0 ? (
+            <Text style={styles.headerCountText} numberOfLines={1}>
+              Exercise{" "}
+              <Text style={styles.headerCountNum}>
+                {Math.min(index + 1, totalCount)}
+              </Text>{" "}
+              of {totalCount}
+            </Text>
+          ) : null}
         </View>
+
+        {/* Skip the exercise on screen (or, while resting, the one up next) —
+            not counted as done. */}
+        {!isFinishing && (
+          <TouchableOpacity
+            style={styles.skipButton}
+            onPress={handleSkip}
+            activeOpacity={0.8}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel={`Skip ${workouts.workoutList[index]?.name}`}
+          >
+            <Text style={styles.skipText}>Skip</Text>
+            <Ionicons
+              name="play-skip-forward"
+              size={scaling().moderateScale(14)}
+              color={colors.primary}
+            />
+          </TouchableOpacity>
+        )}
       </Animated.View>
+
 
       <ScrollView
         style={styles.scrollView}
+        // Lets the rest screen stretch to the visible height so its timer
+        // never sits below the fold.
+        contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         scrollEventThrottle={16}
       >
@@ -317,6 +555,9 @@ export default function WorkoutDetail() {
               workouts={workouts}
               workoutCompletedWorkouts={workoutCompletedWorkouts}
               userId={user?._id}
+              startTime={startTimeRef.current}
+              fromWidget={widgetRun}
+              onLeague={setLeague}
             />
           ) : (
             // Saving state — small inline loader before Congrats appears
@@ -342,28 +583,6 @@ export default function WorkoutDetail() {
           />
         )}
       </ScrollView>
-
-      {/* Skip button — only while not finishing */}
-      {!isFinishing && (
-        <View
-          style={{
-            flexDirection: "row",
-            alignSelf: "flex-end",
-            marginEnd: 15,
-            marginBottom: 10,
-          }}
-        >
-          <TouchableOpacity
-            style={styles.skipButton}
-            onPress={handleSkip}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.skipText}>
-              Skip {workouts.workoutList[index]?.name}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
 
       {loadingPage === "next_workout" && !isFinishing && (
         <View style={styles.footer}>
@@ -424,38 +643,63 @@ export default function WorkoutDetail() {
       >
         <View style={styles.quitOverlay}>
           <View style={styles.quitCard}>
-            <View style={styles.quitIconWrap}>
-              <Ionicons
-                name="fitness-outline"
-                size={scaling().moderateScale(30)}
-                color={colors.primary}
+            <View style={styles.quitMascotWrap}>
+              <ExpoImage
+                source={EXPRESSION_IMAGES[quitMood.jack]}
+                style={styles.quitMascot}
+                contentFit="contain"
               />
             </View>
-            <Text style={styles.quitTitle}>You&apos;re doing great!</Text>
-            <Text style={styles.quitMessage}>
-              You have completed {completedCount} workout
-              {completedCount !== 1 ? "s" : ""} out of {totalCount}.
-            </Text>
-            <Text style={styles.quitQuestion}>
-              Are you sure you want to quit this workout?
-            </Text>
+            <Text style={styles.quitTitle}>{quitMood.title}</Text>
+            <Text style={styles.quitQuestion}>{quitMood.message}</Text>
+
+            {/* How far they've got, at a glance. */}
+            {totalCount > 0 ? (
+              <View style={styles.quitProgress}>
+                <View style={styles.quitTrack}>
+                  <View
+                    style={[
+                      styles.quitFill,
+                      { width: `${Math.max(4, (completedCount / totalCount) * 100)}%` },
+                    ]}
+                  />
+                </View>
+                <Text style={styles.quitProgressText}>
+                  {completedCount}/{totalCount}
+                </Text>
+              </View>
+            ) : null}
+
             <View style={styles.quitActions}>
+              {/* Staying is the big, obvious choice. */}
               <TouchableOpacity
                 activeOpacity={0.85}
-                style={[styles.quitButton, styles.quitYesButton]}
+                style={[styles.quitButton, styles.quitNoButton]}
                 onPress={() => {
+                  tapHaptic();
+                  setQuitModalVisible(false);
+                }}
+              >
+                <Text style={styles.quitNoText}>Keep going 💪</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={0.7}
+                style={styles.quitLeaveLink}
+                onPress={() => {
+                  trackEvent("Workout Quit", {
+                    bodyPart: workouts?.bodyPart || "",
+                    level: workouts?.level || "",
+                    workout_type: workoutType(workouts),
+                    completed: completedCount,
+                    total: totalCount,
+                    atExercise: Math.min(index + 1, totalCount),
+                    from_widget: widgetRun,
+                  });
                   setQuitModalVisible(false);
                   router.back();
                 }}
               >
-                <Text style={styles.quitYesText}>Yes, quit</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                activeOpacity={0.85}
-                style={[styles.quitButton, styles.quitNoButton]}
-                onPress={() => setQuitModalVisible(false)}
-              >
-                <Text style={styles.quitNoText}>No, I&apos;m continuing</Text>
+                <Text style={styles.quitYesText}>Quit anyway</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -503,9 +747,40 @@ export const styles = StyleSheet.create({
     paddingHorizontal: 20,
   },
 
+  // Shrinks (title ellipsizes) so long names like "Posture Correction" never
+  // run under the Skip button.
+  headerCount: { flex: 1, marginStart: 10, justifyContent: "center" },
+  headerCountText: {
+    fontFamily: "OpenSans_500Medium",
+    fontSize: scaling().moderateScale(14),
+    color: colors.textLight,
+  },
+  headerCountNum: { fontFamily: "OpenSans_700Bold", color: colors.text },
+  leagueRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+  leagueEmoji: { fontSize: scaling().moderateScale(15) },
+  leagueText: {
+    flexShrink: 1,
+    fontFamily: "OpenSans_600SemiBold",
+    fontSize: scaling().moderateScale(13),
+    color: colors.textLight,
+  },
+  leaguePill: { backgroundColor: "#10B981", borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1 },
+  leaguePillText: { fontFamily: "OpenSans_800ExtraBold", fontSize: scaling().moderateScale(10.5), color: "#FFFFFF" },
+  leagueTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.track,
+    marginTop: 4,
+    overflow: "hidden",
+    maxWidth: scaling().moderateScale(150),
+  },
+  leagueFill: { height: "100%", borderRadius: 2, backgroundColor: colors.primary },
+  leagueHint: { fontFamily: "OpenSans_500Medium", fontSize: scaling().moderateScale(10.5), color: colors.textMuted, marginTop: 2 },
   headerCenter: {
-    alignItems: "center",
+    flexShrink: 1,
+    alignItems: "flex-start",
     marginStart: 10,
+    marginEnd: 10,
   },
 
   headerTitle: {
@@ -522,9 +797,46 @@ export const styles = StyleSheet.create({
     marginTop: 2,
   },
 
+  // Session progress
+  sessionProgress: {
+    paddingHorizontal: 20,
+    paddingBottom: 8,
+  },
+  sessionProgressHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 6,
+  },
+  sessionProgressText: {
+    fontFamily: "OpenSans_700Bold",
+    fontSize: scaling().moderateScale(12),
+    color: colors.secondary,
+  },
+  sessionProgressPct: {
+    fontFamily: "OpenSans_800ExtraBold",
+    fontSize: scaling().moderateScale(12),
+    color: colors.primary,
+  },
+  sessionProgressTrack: {
+    height: scaling().moderateScale(7),
+    backgroundColor: colors.track,
+    borderRadius: 999,
+    overflow: "hidden",
+  },
+  sessionProgressFill: {
+    height: "100%",
+    backgroundColor: colors.primary,
+    borderRadius: 999,
+  },
+
   // ScrollView
   scrollView: {
     flex: 1,
+  },
+
+  scrollContent: {
+    flexGrow: 1,
   },
 
   // Progress
@@ -554,22 +866,27 @@ export const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: "#E2E8F0",
+    backgroundColor: colors.track,
     marginHorizontal: 3,
   },
 
   skipButton: {
-    paddingHorizontal: 15,
-    paddingVertical: 8,
+    marginLeft: "auto",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: "rgba(255, 107, 53, 0.35)",
+    backgroundColor: "rgba(255, 107, 53, 0.08)",
   },
 
   skipText: {
-    fontFamily: "OpenSans_500Medium",
-    fontSize: scaling().moderateScale(14),
-    color: colors.secondary,
+    fontFamily: "OpenSans_600SemiBold",
+    fontSize: scaling().moderateScale(13),
+    color: colors.primary,
   },
 
   progressDotActive: {
@@ -583,7 +900,7 @@ export const styles = StyleSheet.create({
 
   progressBar: {
     height: scaling().moderateScale(4),
-    backgroundColor: "#E2E8F0",
+    backgroundColor: colors.track,
     borderRadius: scaling().moderateScale(2),
     overflow: "hidden",
   },
@@ -645,7 +962,7 @@ export const styles = StyleSheet.create({
   },
 
   exerciseName: {
-    fontFamily: "opensans_700bold",
+    fontFamily: "OpenSans_700Bold",
     fontSize: scaling().moderateScale(18),
     color: colors.text,
     marginBottom: 10,
@@ -705,7 +1022,6 @@ export const styles = StyleSheet.create({
     borderRadius: 20,
     paddingHorizontal: 10,
     paddingVertical: 5,
-    borderRadius: 20,
   },
 
   muscleTagText: {
@@ -726,7 +1042,7 @@ export const styles = StyleSheet.create({
     alignItems: "center",
     paddingVertical: 16,
     borderBottomWidth: 1,
-    borderBottomColor: "#E2E8F0",
+    borderBottomColor: colors.hairline,
   },
 
   stepsToggleText: {
@@ -790,7 +1106,7 @@ export const styles = StyleSheet.create({
   // Timer
   timerSection: {
     alignItems: "center",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     padding: 25,
     borderRadius: 20,
     marginTop: 10,
@@ -825,8 +1141,8 @@ export const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
-    backgroundColor: "#F7FAFC",
+    borderColor: colors.hairline,
+    backgroundColor: colors.screen,
   },
 
   timeButtonText: {
@@ -843,7 +1159,7 @@ export const styles = StyleSheet.create({
     paddingVertical: 10,
     backgroundColor: colors.lightColor,
     borderTopWidth: 1,
-    borderTopColor: "#E2E8F0",
+    borderTopColor: colors.hairline,
   },
 
   navButton: {
@@ -859,8 +1175,8 @@ export const styles = StyleSheet.create({
 
   prevButton: {
     borderWidth: 1,
-    borderColor: "#E2E8F0",
-    backgroundColor: "#FFFFFF",
+    borderColor: colors.hairline,
+    backgroundColor: colors.card,
   },
 
   nextButtonContainer: {
@@ -870,7 +1186,7 @@ export const styles = StyleSheet.create({
     right: 0,
     padding: 20,
     paddingBottom: 40,
-    backgroundColor: "white",
+    backgroundColor: colors.card,
     borderTopLeftRadius: 30,
     borderTopRightRadius: 30,
     shadowColor: "#000",
@@ -931,7 +1247,7 @@ export const styles = StyleSheet.create({
 
   quitCard: {
     width: "100%",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     borderRadius: scaling().moderateScale(24),
     paddingHorizontal: scaling().moderateScale(20),
     paddingVertical: scaling().moderateScale(24),
@@ -946,14 +1262,52 @@ export const styles = StyleSheet.create({
     elevation: 8,
   },
 
-  quitIconWrap: {
-    width: scaling().moderateScale(64),
-    height: scaling().moderateScale(64),
-    borderRadius: scaling().moderateScale(32),
-    backgroundColor: colors.primary + "14",
+  quitMascotWrap: {
+    width: scaling().moderateScale(104),
+    height: scaling().moderateScale(104),
+    borderRadius: scaling().moderateScale(52),
+    backgroundColor: "#FFF3EC",
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: scaling().moderateScale(14),
+    marginBottom: scaling().moderateScale(12),
+  },
+
+  quitMascot: {
+    width: scaling().moderateScale(92),
+    height: scaling().moderateScale(92),
+  },
+
+  quitProgress: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: scaling().moderateScale(10),
+    marginTop: scaling().moderateScale(16),
+  },
+
+  quitTrack: {
+    flex: 1,
+    height: scaling().moderateScale(8),
+    borderRadius: 999,
+    backgroundColor: colors.track,
+    overflow: "hidden",
+  },
+
+  quitFill: {
+    height: "100%",
+    borderRadius: 999,
+    backgroundColor: colors.primary,
+  },
+
+  quitProgressText: {
+    fontFamily: "OpenSans_800ExtraBold",
+    fontSize: scaling().moderateScale(12.5),
+    color: colors.text,
+  },
+
+  quitLeaveLink: {
+    alignItems: "center",
+    paddingVertical: scaling().moderateScale(10),
   },
 
   quitTitle: {
@@ -961,15 +1315,6 @@ export const styles = StyleSheet.create({
     fontSize: scaling().moderateScale(20),
     color: colors.text,
     textAlign: "center",
-  },
-
-  quitMessage: {
-    fontFamily: "OpenSans_600SemiBold",
-    fontSize: scaling().moderateScale(14),
-    color: colors.primary,
-    textAlign: "center",
-    marginTop: scaling().moderateScale(8),
-    lineHeight: scaling().moderateScale(20),
   },
 
   quitQuestion: {
@@ -995,20 +1340,14 @@ export const styles = StyleSheet.create({
     justifyContent: "center",
   },
 
-  quitYesButton: {
-    backgroundColor: "#FEE2E2",
-    borderWidth: 1,
-    borderColor: "#FCA5A5",
-  },
-
   quitNoButton: {
     backgroundColor: colors.primary,
   },
 
   quitYesText: {
-    fontFamily: "OpenSans_800ExtraBold",
-    fontSize: scaling().moderateScale(14),
-    color: "#DC2626",
+    fontFamily: "OpenSans_700Bold",
+    fontSize: scaling().moderateScale(13.5),
+    color: colors.textMuted,
   },
 
   quitNoText: {
